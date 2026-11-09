@@ -94,6 +94,7 @@ def _split_markdown_sections(markdown: str) -> list[ParsedSection]:
     sections: list[ParsedSection] = []
     current_heading: str | None = None
     buffer: list[str] = []
+    in_fence = False
 
     def flush() -> None:
         text = "\n".join(buffer).strip()
@@ -109,7 +110,11 @@ def _split_markdown_sections(markdown: str) -> list[ParsedSection]:
 
     for line in lines:
         stripped = line.strip()
-        if stripped.startswith("#"):
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            buffer.append(line)
+            continue
+        if not in_fence and stripped.startswith("#"):
             flush()
             buffer = []
             current_heading = stripped.lstrip("#").strip()

@@ -15,15 +15,14 @@ def test_cli_ingest_folder_reports_results(tmp_path: Path, monkeypatch) -> None:
         folder.mkdir()
         (folder / "a.txt").write_text("alpha doc", encoding="utf-8")
 
-        # Patch pipeline-level embed + qdrant client construction so no
-        # network calls happen during the CLI run.
-        from app.ingest import pipeline
-
         class FakeEmbedder:
             def __call__(self, texts):
                 return [[0.1] * 3072 for _ in texts]
 
         class FakeQdrant:
+            def __init__(self, *a, **kw) -> None:
+                pass
+
             def collection_exists(self, name):
                 return False
 
@@ -36,15 +35,13 @@ def test_cli_ingest_folder_reports_results(tmp_path: Path, monkeypatch) -> None:
             def delete(self, collection_name, points_selector):
                 pass
 
-        import app.cli as cli_module
-        from qdrant_client import QdrantClient
+        # Patch the module-level symbol the CLI resolves at call time
+        # (app.cli does `from qdrant_client import QdrantClient` inside the
+        # command function), NOT the class's __new__ — patching __new__
+        # globally corrupts QdrantClient for every later test.
+        import qdrant_client
 
-        monkeypatch.setattr(
-            cli_module.__name__ and QdrantClient,
-            "__new__",
-            lambda cls, *a, **kw: FakeQdrant(),
-        )
-        # Patch embed_documents used inside ingest_file default path
+        monkeypatch.setattr(qdrant_client, "QdrantClient", FakeQdrant)
         import app.ingest.pipeline as pl
 
         monkeypatch.setattr(pl, "embed_documents", FakeEmbedder())

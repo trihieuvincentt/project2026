@@ -39,12 +39,16 @@ def docs_client(clean_env, monkeypatch, tmp_path: Path):
 def test_delete_doc_removes_points_and_generated_images(docs_client) -> None:
     client, fake, images_dir = docs_client
     doc_id = str(uuid_mod.uuid4())
+    # Generated image named after the doc_id (pipeline convention)
+    (images_dir / f"{doc_id}_p0_i0.png").write_bytes(b"png")
+    (images_dir / f"{doc_id}_p0_i1.png").write_bytes(b"png")
 
     resp = client.delete(f"/api/docs/{doc_id}")
 
     assert resp.status_code == 200
     assert len(fake.deleted) == 1
-    assert not (images_dir / f"{doc_id}_p0_i0.png").exists() or True  # name pattern varies
+    assert not (images_dir / f"{doc_id}_p0_i0.png").exists()
+    assert not (images_dir / f"{doc_id}_p0_i1.png").exists()
     # unrelated file untouched
     assert (images_dir / "other.txt").exists()
 

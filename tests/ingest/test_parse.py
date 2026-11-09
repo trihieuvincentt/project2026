@@ -60,3 +60,25 @@ def test_unsupported_extension_raises_typed_error(unsupported_file: Path) -> Non
 def test_missing_file_raises_typed_error(tmp_path: Path) -> None:
     with pytest.raises(DocumentParseError):
         parse_document(tmp_path / "does-not-exist.txt")
+
+
+def test_splitter_preserves_hash_lines_inside_code_fences() -> None:
+    """'# comment' inside a fenced code block must NOT start a new section."""
+    from app.ingest.parse import _split_markdown_sections
+
+    markdown = (
+        "# Real Heading\n"
+        "intro text\n"
+        "```python\n"
+        "# not a heading\n"
+        "x = 1\n"
+        "```\n"
+        "tail text\n"
+    )
+    sections = _split_markdown_sections(markdown)
+
+    headings = [s.section for s in sections]
+    assert headings == ["Real Heading"]  # no phantom heading from the fence
+    code_section = next(s for s in sections if "```" in s.text)
+    assert "# not a heading" in code_section.text
+    assert code_section.text.count("```") == 2  # fence kept intact

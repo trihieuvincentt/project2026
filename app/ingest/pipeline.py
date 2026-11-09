@@ -1,4 +1,4 @@
-"""End-to-end ingest orchestration: parse -> chunk -> embed -> store."""
+"""End-to-end ingest orchestration: parse -> images -> chunk -> embed -> store."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -8,9 +8,12 @@ from app.core.identity import document_id
 from app.core.qdrant import COLLECTION_NAME, ensure_collection
 from app.ingest.chunk import chunk_document
 from app.ingest.embed import embed_documents
+from app.ingest.images import extract_images
 from app.ingest.parse import DocumentParseError, parse_document
 from app.ingest.sparse import to_sparse_vector
 from app.ingest.store import delete_document, upsert_chunks
+
+DEFAULT_IMAGES_DIR = Path("data/images")
 
 
 @dataclass
@@ -26,16 +29,27 @@ def ingest_file(
     qdrant_client,
     embedder=None,
     collection: str = COLLECTION_NAME,
+    filename: str | None = None,
+    images_dir: Path | None = None,
 ) -> IngestResult:
     """Ingest one file. Same filename replaces the prior document.
 
     Failure before the delete step (parse/embed) leaves the old document
     untouched; delete happens only after embedding succeeded.
+
+    `filename` overrides the reported/stored name (upload API passes the
+    original client name; the saved file is a generated uuid temp name).
     """
-    filename = path.name
+    filename = filename or path.name
     doc_id = document_id(filename)
     try:
         parsed = parse_document(path)
+
+        # Extract images named after the doc_id so DELETE cleanup can find them.
+        effective_images_dir = images_dir or DEFAULT_IMAGES_DIR
+        extracted = extract_images(path, out_dir=effective_images_dir, name_prefix=str(doc_id))
+        parsed.images = extracted
+
         chunks = chunk_document(parsed, filename)
         if not chunks:
             return IngestResult(filename, str(doc_id), 0, "no content extracted")

@@ -1,11 +1,9 @@
-"""Tests for Jina reranker client with stubbed HTTP."""
+"""Tests for Jina reranker: transport, retry, and language-matched queries."""
 from __future__ import annotations
-
-from types import SimpleNamespace
 
 import pytest
 
-from app.search.rerank import rerank
+from app.search.rerank import RerankError, rerank, rerank_hybrid
 
 
 class FakeScoredPoint:
@@ -27,11 +25,12 @@ class FakeResponse:
         return {"results": self._results}
 
 
-def test_rerank_calls_jina_and_returns_sorted_pairs() -> None:
+def test_rerank_sends_api_key_and_model() -> None:
     docs = [FakeScoredPoint("a text", "vi"), FakeScoredPoint("b text", "en")]
+    captured: dict = {}
 
     def fake_post(url, headers, json):
-        assert json["model"] == "jina-reranker-v3.5"
+        captured.update({"url": url, "headers": headers, "json": json})
         return FakeResponse(
             [
                 {"index": 1, "relevance_score": 0.9},
@@ -39,10 +38,12 @@ def test_rerank_calls_jina_and_returns_sorted_pairs() -> None:
             ]
         )
 
-    pairs = rerank("query", docs, top_k=2, post_fn=fake_post)
+    pairs = rerank("query", docs, top_k=2, post_fn=fake_post, api_key="test-key")
+
+    assert captured["json"]["model"] == "jina-reranker-v3.5"
+    assert captured["headers"]["Authorization"] == "Bearer test-key"
     assert pairs[0][0] is docs[1]
     assert pairs[0][1] == 0.9
-    assert pairs[1][1] == 0.4
 
 
 def test_rerank_caps_candidates_at_50() -> None:
@@ -51,17 +52,69 @@ def test_rerank_caps_candidates_at_50() -> None:
 
     def fake_post(url, headers, json):
         seen.append(json["documents"])
-        return FakeResponse([{"index": i, "relevance_score": 0.1} for i in range(len(json["documents"]))])
+        return FakeResponse(
+            [{"index": i, "relevance_score": 0.1} for i in range(len(json["documents"]))]
+        )
 
-    rerank("query", docs, top_k=10, post_fn=fake_post)
+    rerank("query", docs, top_k=10, post_fn=fake_post, api_key="k")
     assert len(seen[0]) == 50  # bounded
 
 
-def test_rerank_provider_error_raises_typed() -> None:
-    from app.search.rerank import RerankError
+def test_rerank_retries_transient_then_permanent() -> None:
+    docs = [FakeScoredPoint("a", "en")]
+    calls = {"n": 0}
 
-    def failing_post(url, headers, json):
-        return FakeResponse([], status=429)
+    def flaky_post(url, headers, json):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            return FakeResponse([], status=429)  # transient
+        return FakeResponse([{"index": 0, "relevance_score": 0.7}])
+
+    pairs = rerank("query", docs, top_k=5, post_fn=flaky_post, api_key="k")
+    assert calls["n"] == 3
+    assert pairs[0][1] == 0.7
+
+    def permanent_post(url, headers, json):
+        return FakeResponse([], status=401)  # permanent
 
     with pytest.raises(RerankError):
-        rerank("query", [FakeScoredPoint("a", "en")], top_k=5, post_fn=failing_post)
+        rerank("query", docs, top_k=5, post_fn=permanent_post, api_key="k")
+
+
+def test_rerank_hybrid_matches_query_to_candidate_language() -> None:
+    docs = [
+        FakeScoredPoint("kết quả tiếng Việt", "vi"),
+        FakeScoredPoint("english result", "en"),
+    ]
+    queries_seen: list[str] = []
+
+    def fake_post(url, headers, json):
+        queries_seen.append(json["query"])
+        idx = 0 if json["query"] == "tìm kiếm lai" else 1
+        return FakeResponse([{"index": 0, "relevance_score": 0.9}])
+
+    pairs = rerank_hybrid(
+        "tìm kiếm lai",
+        "hybrid search",
+        docs,
+        top_k=2,
+        post_fn=fake_post,
+        api_key="k",
+    )
+
+    # Vietnamese candidate ranked with the original query, English with the translation
+    assert queries_seen == ["tìm kiếm lai", "hybrid search"]
+    assert len(pairs) == 2
+    texts = [p[0].payload["text"] for p in pairs]
+    assert set(texts) == {"kết quả tiếng Việt", "english result"}
+
+
+def test_rerank_hybrid_without_translation_uses_original_for_all() -> None:
+    docs = [FakeScoredPoint("english only", "en")]
+
+    def fake_post(url, headers, json):
+        assert json["query"] == "english query"
+        return FakeResponse([{"index": 0, "relevance_score": 0.9}])
+
+    pairs = rerank_hybrid("english query", None, docs, top_k=1, post_fn=fake_post, api_key="k")
+    assert pairs[0][0] is docs[0]

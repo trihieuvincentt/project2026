@@ -8,8 +8,27 @@ from dataclasses import dataclass, field
 from app.core.identity import chunk_id, document_id
 from app.ingest.parse import ParsedDocument
 
-# Lightweight language detection via diacritic/character-range signals.
-_VIET_RE = re.compile(r"[ăâêôơưđĂÂÊÔƠƯĐ]|[àáảãạằắẳẵặầấẩẫậèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵ]", re.IGNORECASE)
+# Lightweight language detection.
+# Base letters unique to Vietnamese OR any combining diacritic over a Latin
+# letter (NFD) -> 'vi'. Combining marks cover every tone family (ế/ố/ứ/…)
+# without enumerating them; within this service's en/vi scope, accented
+# Latin text is Vietnamese.
+_BASE_VIET_RE = re.compile(r"[ăâêôơưđĂÂÊÔƠƯĐ]", re.IGNORECASE)
+
+
+def detect_language(text: str) -> str:
+    """Classify text as 'vi', 'en', or 'unknown'. Never raises."""
+    if _BASE_VIET_RE.search(text):
+        return "vi"
+    nfd = unicodedata.normalize("NFD", text)
+    if any(unicodedata.combining(ch) for ch in nfd):
+        # Accented Latin letters: Vietnamese within this service's scope.
+        if any(ch.isalpha() or unicodedata.combining(ch) for ch in nfd):
+            return "vi"
+    letters = [ch for ch in text if ch.isalpha()]
+    if letters:
+        return "en"
+    return "unknown"
 
 
 @dataclass
@@ -23,16 +42,6 @@ class Chunk:
     content_type: str
     language: str  # "en" | "vi" | "unknown"
     image_refs: list[str] = field(default_factory=list)
-
-
-def detect_language(text: str) -> str:
-    """Classify text as 'vi', 'en', or 'unknown'. Never raises."""
-    if _VIET_RE.search(text):
-        return "vi"
-    letters = [ch for ch in text if ch.isalpha()]
-    if letters:
-        return "en"
-    return "unknown"
 
 
 def chunk_document(

@@ -3,11 +3,10 @@ from __future__ import annotations
 
 from qdrant_client import models
 
-from app.core.qdrant import COLLECTION_NAME, SPARSE_VECTOR_NAME, DENSE_DIM
+from app.core.qdrant import COLLECTION_NAME, SPARSE_VECTOR_NAME
 from app.ingest.chunk import detect_language
 from app.ingest.embed import embed_query
 from app.ingest.sparse import to_sparse_vector
-from app.search.translation import translate_query_to_english
 
 RERANK_CANDIDATE_LIMIT = 50
 
@@ -36,24 +35,30 @@ def search(
     1. Detect query language; Vietnamese queries get a Gemini English
        translation so both language pools are searched.
     2. Up to four prefetches (dense + language-aware sparse per variant)
-       fused by Qdrant server-side RRF in one Query API call.
-    3. Rerank candidates with the language-matched query variant.
+       fused by Qdrant server-side RRF in one Query API call. Each variant's
+       sparse vector uses ITS OWN language namespace (the English translation
+       tokenizes in the en namespace). ASCII English queries additionally get
+       a vi-namespace accent-stripped prefetch so accentless Vietnamese
+       ('he thong') matches accented documents ('hệ thống').
+    3. Rerank via rerank_fn(original_query, translated_query, docs, top_k) —
+       production rerank_hybrid matches query to each candidate's language.
+       rerank_fn=None (tests) skips reranking.
     4. Translation failure degrades to the original query only.
     """
     if embed_query_fn is None:
         embed_query_fn = embed_query
-    if translate_fn is None:
-        translate_fn = translate_query_to_english
 
     query_lang = detect_language(query)
-    translated = translate_fn(query, query_lang) if query_lang == "vi" else None
+    translated = None
+    if query_lang == "vi" and translate_fn is not None:
+        translated = translate_fn(query, query_lang)
 
-    variants: list[str] = [query]
+    variants: list[tuple[str, str]] = [(query, query_lang)]
     if translated:
-        variants.append(translated)
+        variants.append((translated, "en"))
 
     prefetches: list[models.Prefetch] = []
-    for variant in variants:
+    for variant, lang in variants:
         prefetches.append(
             models.Prefetch(
                 query=embed_query_fn(variant),
@@ -63,7 +68,19 @@ def search(
         )
         prefetches.append(
             models.Prefetch(
-                query=to_sparse_vector(variant, query_lang),
+                query=to_sparse_vector(variant, lang),
+                using=SPARSE_VECTOR_NAME,
+                limit=RERANK_CANDIDATE_LIMIT,
+            )
+        )
+
+    # Accentless Vietnamese typed without diacritics is detected as 'en';
+    # add a vi-namespace prefetch (accent-stripped tokens) so it can still
+    # hit accented Vietnamese chunks.
+    if query_lang == "en":
+        prefetches.append(
+            models.Prefetch(
+                query=to_sparse_vector(query, "vi"),
                 using=SPARSE_VECTOR_NAME,
                 limit=RERANK_CANDIDATE_LIMIT,
             )
@@ -94,7 +111,8 @@ def search(
     ]
 
     if rerank_fn is not None and results:
-        pairs = rerank_fn(query, [type("C", (), {"payload": r.payload})() for r in results], top_k)
+        candidates = [type("C", (), {"payload": r.payload})() for r in results]
+        pairs = rerank_fn(query, translated, candidates, top_k)
         by_payload_text = {r.payload.get("text"): r for r in results}
         reranked: list[SearchResult] = []
         for cand, score in pairs:

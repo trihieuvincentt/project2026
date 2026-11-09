@@ -1,6 +1,8 @@
 """Tests for hybrid retrieval with server-side RRF and reranking."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from qdrant_client.models import SparseVector
 
 from app.search.hybrid import SearchResult, search
@@ -52,27 +54,56 @@ def make_payload(lang: str, text: str) -> dict:
 def test_search_builds_dense_and_sparse_prefetches_per_variant() -> None:
     fake = FakeQdrant(points=[{"id": "p1", "score": 0.9, "payload": make_payload("vi", "kết quả")}])
 
-    def fake_embed_query(text: str) -> list[float]:
-        return [0.1] * 3072
-
     results = search(
         "tìm kiếm lai",
         qdrant_client=fake,
-        embed_query_fn=fake_embed_query,
+        embed_query_fn=lambda t: [0.1] * 3072,
         translate_fn=lambda q, lang: "hybrid search",
         rerank_fn=None,
     )
 
     assert len(fake.query_calls) == 1
-    call = fake.query_calls[0]
-    prefetches = call["prefetch"]
+    prefetches = fake.query_calls[0]["prefetch"]
     # 2 variants x (dense + sparse) = 4 prefetches
     assert len(prefetches) == 4
-    dense_count = sum(1 for p in prefetches if getattr(p, "query", None) is not None and isinstance(getattr(p, "query"), list))
-    sparse_count = sum(1 for p in prefetches if isinstance(getattr(p, "query"), SparseVector))
+    dense_count = sum(1 for p in prefetches if isinstance(p.query, list))
+    sparse_count = sum(1 for p in prefetches if isinstance(p.query, SparseVector))
     assert dense_count == 2
     assert sparse_count == 2
-    assert call["fusion"] is not None  # server-side RRF
+    assert fake.query_calls[0]["fusion"] is not None  # server-side RRF
+
+
+def test_translation_prefetch_uses_en_namespace() -> None:
+    """The English translation's sparse vector must NOT be in the vi namespace."""
+    fake = FakeQdrant(points=[{"id": "p1", "score": 0.9, "payload": make_payload("en", "english chunk")}])
+
+    search(
+        "tìm kiếm lai",
+        qdrant_client=fake,
+        embed_query_fn=lambda t: [0.1] * 3072,
+        translate_fn=lambda q, lang: "hybrid search",
+        rerank_fn=None,
+    )
+
+    prefetches = fake.query_calls[0]["prefetch"]
+    sparse = [p for p in prefetches if isinstance(p.query, SparseVector)]
+    vi_terms = set(to_vi_indices("tìm kiếm lai"))
+    en_terms = set(to_en_indices("hybrid search"))
+    sparse_indices = [set(p.query.indices) for p in sparse]
+    assert any(s == vi_terms for s in sparse_indices), "original query must use vi namespace"
+    assert any(s == en_terms for s in sparse_indices), "translation must use en namespace"
+
+
+def to_vi_indices(text: str) -> list[int]:
+    from app.ingest.sparse import to_sparse_vector
+
+    return to_sparse_vector(text, "vi").indices
+
+
+def to_en_indices(text: str) -> list[int]:
+    from app.ingest.sparse import to_sparse_vector
+
+    return to_sparse_vector(text, "en").indices
 
 
 def test_search_translates_vietnamese_and_searches_both_variants() -> None:
@@ -95,6 +126,25 @@ def test_search_translates_vietnamese_and_searches_both_variants() -> None:
     assert len(results) >= 1
 
 
+def test_english_query_gets_vi_accentless_prefetch() -> None:
+    """ASCII 'he thong' (detected en) must also prefetch vi-namespace tokens."""
+    fake = FakeQdrant(points=[{"id": "p1", "score": 0.9, "payload": make_payload("vi", "hệ thống")}])
+
+    search(
+        "he thong",
+        qdrant_client=fake,
+        embed_query_fn=lambda t: [0.1] * 3072,
+        translate_fn=lambda q, lang: None,
+        rerank_fn=None,
+    )
+
+    prefetches = fake.query_calls[0]["prefetch"]
+    sparse = [p for p in prefetches if isinstance(p.query, SparseVector)]
+    assert len(sparse) == 2  # en + accentless-vi prefetch
+    vi_indices = set(to_vi_indices("he thong"))
+    assert any(set(p.query.indices) == vi_indices for p in sparse)
+
+
 def test_translation_failure_degrades_to_original_query() -> None:
     fake = FakeQdrant(points=[{"id": "p1", "score": 0.9, "payload": make_payload("vi", "kết quả")}])
 
@@ -114,19 +164,24 @@ def test_translation_failure_degrades_to_original_query() -> None:
     assert len(results) >= 1
 
 
-def test_rerank_uses_language_matched_query() -> None:
+def test_rerank_fn_receives_both_queries_and_language_match() -> None:
     fake = FakeQdrant(
         points=[
             {"id": "p1", "score": 0.9, "payload": make_payload("vi", "kết quả tiếng Việt")},
             {"id": "p2", "score": 0.8, "payload": make_payload("en", "english result")},
         ]
     )
-    rerank_pairs: list[tuple[str, str]] = []
+    received: dict = {}
 
-    def fake_rerank(query, docs, top_k):
+    def fake_rerank(original, translated, docs, top_k):
+        received["original"] = original
+        received["translated"] = translated
+        by_lang = {"vi": "tìm kiếm lai", "en": "hybrid search"}
+        pairs = []
         for d in docs:
-            rerank_pairs.append((d.payload["language"], d.payload["text"]))
-        return [(docs[0], 0.99), (docs[1], 0.5)][:top_k]
+            expected = by_lang[d.payload["language"]]
+            pairs.append((d, 0.99 if expected == original or expected == translated else 0.1))
+        return pairs
 
     results = search(
         "tìm kiếm lai",
@@ -137,10 +192,10 @@ def test_rerank_uses_language_matched_query() -> None:
         top_k=2,
     )
 
-    # Vietnamese candidate paired with the original query, English with translation
-    assert ("vi", "kết quả tiếng Việt") in rerank_pairs
-    assert ("en", "english result") in rerank_pairs
-    assert results[0].rerank_score == 0.99
+    assert received["original"] == "tìm kiếm lai"
+    assert received["translated"] == "hybrid search"
+    assert len(results) == 2
+    assert all(r.rerank_score == 0.99 for r in results)
 
 
 def test_search_returns_snippets_and_scores() -> None:

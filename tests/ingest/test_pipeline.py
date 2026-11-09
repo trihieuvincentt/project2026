@@ -127,3 +127,37 @@ def test_ingest_paths_reports_per_file_results(tmp_path: Path) -> None:
     assert results[0].error is None
     assert results[1].error is not None  # unsupported type fails per-file
     assert results[0].chunks_count >= 1
+
+
+def test_pipeline_extracts_images_with_doc_id_prefix(tmp_path: Path) -> None:
+    """Images must land in data/images named {doc_id}_… so DELETE finds them."""
+    import pymupdf
+
+    pdf = tmp_path / "with_image.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=300, height=300)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 4))
+    pix.set_rect(pix.irect, (255, 0, 0))
+    page.insert_image(pymupdf.Rect(50, 50, 100, 100), pixmap=pix)
+    page.insert_text((72, 200), "Page with an embedded image")
+    doc.save(pdf)
+    doc.close()
+
+    images_dir = tmp_path / "images"
+    qdrant = FakeQdrant()
+    result = ingest_file(
+        pdf,
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+        images_dir=images_dir,
+    )
+
+    assert result.error is None
+    extracted = list(images_dir.iterdir())
+    assert extracted, "pipeline must call extract_images"
+    for img in extracted:
+        assert img.name.startswith(result.doc_id), img.name
+    # Chunk payload carries the image ref
+    payload0 = qdrant.upserted[0].payload
+    assert payload0["image_refs"], "first chunk must reference the image"

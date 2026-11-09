@@ -49,6 +49,8 @@ def tokenize_vi(text: str) -> list[str]:
 
     Each token also yields its accent-stripped variant so accentless queries
     ('hoa hoc') hit the same sparse terms as accented text ('hóa học').
+    pyvi compounds ('tìm_kiếm') additionally contribute their parts
+    ('tìm', 'kiếm') so space-separated accentless queries match.
     """
     if not text.strip():
         return []
@@ -56,13 +58,20 @@ def tokenize_vi(text: str) -> list[str]:
     raw = [t.lower() for t in _WORD_RE.findall(segmented)]
     stopwords = _load_stopwords("vietnamese_stopwords.txt")
     tokens: list[str] = []
-    for tok in raw:
-        if tok in stopwords:
-            continue
-        tokens.append(tok)
-        stripped = _strip_accents(tok)
-        if stripped != tok and stripped not in stopwords:
+
+    def add(token: str) -> None:
+        if token in stopwords:
+            return
+        tokens.append(token)
+        stripped = _strip_accents(token)
+        if stripped != token and stripped not in stopwords:
             tokens.append(stripped)
+
+    for tok in raw:
+        add(tok)
+        if "_" in tok:
+            for part in tok.split("_"):
+                add(part)
     return tokens
 
 

@@ -1,6 +1,7 @@
-"""FastAPI application factory."""
+"""FastAPI application factory with real provider-backed defaults."""
 from __future__ import annotations
 
+import uuid as uuid_mod
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -13,10 +14,60 @@ from app.api.docs import router as docs_router
 from app.api.health import router as health_router
 from app.api.ingest import router as ingest_router
 from app.api.search import router as search_router
+from app.core.config import get_settings
 from app.core.health import QdrantHealthDependency
+from app.core.qdrant import COLLECTION_NAME, ensure_collection, get_collection_stats, get_qdrant_client
 
 _WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 _IMAGES_DIR = Path(__file__).resolve().parent.parent / "data" / "images"
+_UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
+
+
+def _real_search_fn(qdrant):
+    from app.search.hybrid import search as hybrid_search
+
+    def run(query: str, top_k: int = 10):
+        return hybrid_search(query, top_k=top_k, qdrant_client=qdrant)
+
+    return run
+
+
+def _real_ingest_hook(qdrant):
+    from app.ingest.pipeline import ingest_file
+
+    def run(saved_path: Path, original_name: str) -> dict:
+        result = ingest_file(saved_path, qdrant_client=qdrant, filename=original_name)
+        return {
+            "filename": result.filename,
+            "doc_id": result.doc_id,
+            "chunks_count": result.chunks_count,
+            "error": result.error,
+        }
+
+    return run
+
+
+def _real_delete_fn(qdrant):
+    from app.ingest.store import delete_document
+
+    def run(doc_id: str) -> None:
+        delete_document(qdrant, COLLECTION_NAME, uuid_mod.UUID(doc_id))
+
+    return run
+
+
+def _real_health_dependency(qdrant) -> QdrantHealthDependency:
+    """Health counts from the live collection; zeros if Qdrant is unreachable
+    (a fake URL must not crash the local UI, but see README's caveat)."""
+
+    class _LiveHealth(QdrantHealthDependency):
+        def counts(self) -> tuple[int, int]:
+            try:
+                return get_collection_stats(qdrant, COLLECTION_NAME)
+            except Exception:  # noqa: BLE001
+                return 0, 0
+
+    return _LiveHealth()
 
 
 def create_app(
@@ -28,31 +79,36 @@ def create_app(
     upload_dir: Path | None = None,
     max_upload_bytes: int | None = None,
 ) -> FastAPI:
-    """Build the FastAPI app.
+    """Build the FastAPI app with real provider-backed defaults.
 
-    Injectable hooks (all default to real implementations):
-    - qdrant_health: health-count dependency stub for tests.
-    - search_fn: callable(query, top_k) -> list[SearchResult].
-    - qdrant_delete: callable(doc_id) deleting the doc's points.
-    - images_dir / upload_dir: data directories (tests use tmp_path).
-    - ingest_hook: callable(saved_path, original_name) -> result dict.
+    Every hook parameter is a TEST OVERRIDE: when omitted, the app wires the
+    real implementation (Qdrant client from settings, hybrid search with
+    reranking, ingest pipeline, delete with image cleanup).
     """
+    settings = get_settings()
+    qdrant = get_qdrant_client(settings)
+    try:
+        ensure_collection(qdrant, COLLECTION_NAME)
+    except Exception:  # noqa: BLE001
+        # Qdrant unreachable at boot: keep serving; ingest/health retry later.
+        pass
+
     app = FastAPI(title="Hybrid Search RAG", version="0.1.0")
 
-    if qdrant_health is not None:
-        app.dependency_overrides[QdrantHealthDependency] = lambda: qdrant_health
-
+    app.dependency_overrides[QdrantHealthDependency] = lambda: (
+        qdrant_health if qdrant_health is not None else _real_health_dependency(qdrant)
+    )
     app.include_router(health_router)
 
-    search_api._search_fn = search_fn
+    search_api._search_fn = search_fn if search_fn is not None else _real_search_fn(qdrant)
     app.include_router(search_router)
 
-    docs_api._delete_fn = qdrant_delete
-    docs_api._images_dir = images_dir
+    docs_api._delete_fn = qdrant_delete if qdrant_delete is not None else _real_delete_fn(qdrant)
+    docs_api._images_dir = images_dir or _IMAGES_DIR
     app.include_router(docs_router)
 
-    ingest_api._ingest_hook = ingest_hook
-    ingest_api._upload_dir = upload_dir
+    ingest_api._ingest_hook = ingest_hook if ingest_hook is not None else _real_ingest_hook(qdrant)
+    ingest_api._upload_dir = upload_dir or _UPLOAD_DIR
     if max_upload_bytes is not None:
         ingest_api._max_upload_bytes = max_upload_bytes
     app.include_router(ingest_router)
@@ -64,12 +120,9 @@ def create_app(
     app.mount("/images", StaticFiles(directory=str(effective_images)), name="images")
 
     @app.get("/")
-    def index() -> FileResponse:  # noqa: F821
+    def index():
         from fastapi.responses import FileResponse
 
         return FileResponse(_WEB_DIR / "index.html")
 
     return app
-
-
-app = create_app()

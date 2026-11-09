@@ -55,3 +55,26 @@ def test_empty_translation_rejected() -> None:
     fake = FakeTranslator(reply="   ")
     out = translate_query_to_english("tìm kiếm lai", "vi", client=fake)
     assert out is None
+
+
+def test_translation_retries_transient_then_succeeds() -> None:
+    from app.core.retry import TransientError
+
+    class FlakyModels:
+        def __init__(self) -> None:
+            self.calls: list = []
+
+        def generate_content(self, *, model, contents, config):
+            self.calls.append(contents)
+            if len(self.calls) < 2:
+                raise TransientError("429 rate limited")
+            return type("R", (), {"text": "hybrid search"})()
+
+    class FlakyTranslator:
+        def __init__(self) -> None:
+            self.models = FlakyModels()
+
+    fake = FlakyTranslator()
+    out = translate_query_to_english("tìm kiếm lai", "vi", client=fake)
+    assert out == "hybrid search"
+    assert len(fake.models.calls) == 2

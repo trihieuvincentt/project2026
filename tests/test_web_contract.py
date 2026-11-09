@@ -32,13 +32,19 @@ def test_static_assets_served(web_client) -> None:
 
 
 def test_ui_escapes_untrusted_text() -> None:
-    """Untrusted document text must be rendered via DOM text APIs, not innerHTML."""
+    """Every innerHTML assignment must go through DOMPurify sanitization."""
     app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
     # Must use textContent for result payloads
     assert "textContent" in app_js
-    # Must not assign payload/snippet text directly into innerHTML
-    assert "result.innerHTML = " not in app_js
-    assert "snippet.innerHTML = " not in app_js
+    inner_html_lines = [ln for ln in app_js.splitlines() if "innerHTML" in ln and "=" in ln]
+    assert inner_html_lines, "expected at least one sanitized markdown render path"
+    for ln in inner_html_lines:
+        assert "DOMPurify.sanitize" in ln, f"unsanitized innerHTML assignment: {ln.strip()}"
+
+
+def test_ui_loads_dompurify() -> None:
+    index_html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    assert "dompurify" in index_html.lower()
 
 
 def test_ui_includes_marked_and_katex() -> None:

@@ -63,12 +63,12 @@ document.getElementById("search-form").addEventListener("submit", async (ev) => 
     scores.className = "scores";
     scores.textContent = `rrf=${res.rrf_score.toFixed(4)} rerank=${res.rerank_score ?? "-"}`;
 
-    // Render markdown tables / math via marked + KaTeX on a detached node,
-    // but only after sanitizing: marked output is assigned via innerHTML on a
-    // DETACHED element whose textContent we then copy — never user HTML leaks.
+    // Render markdown tables via marked, sanitized by DOMPurify before any
+    // innerHTML assignment — untrusted document text never reaches the DOM
+    // as unsanitized HTML (script tags, event handlers, javascript: URIs all
+    // stripped by DOMPurify).
     const rendered = document.createElement("div");
-    rendered.innerHTML = marked.parse(res.snippet);
-    rendered.querySelectorAll("script,iframe,object,embed").forEach((n) => n.remove());
+    rendered.innerHTML = DOMPurify.sanitize(marked.parse(res.snippet));
     const safeSnippet = document.createElement("div");
     safeSnippet.appendChild(rendered);
 

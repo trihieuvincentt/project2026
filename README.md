@@ -48,8 +48,13 @@ The Qdrant collection `hybrid_docs` is created idempotently on first ingest.
 ## Run
 
 ```powershell
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 ```
+
+The app wires real implementations by default: Qdrant client from `.env`,
+hybrid search with Jina reranking, the ingest pipeline, and delete-with-image
+cleanup. All provider calls use bounded retries on transient failures
+(429/5xx/timeouts).
 
 **Security boundary:** the server binds `127.0.0.1` only — no
 authentication, not reachable from other machines. Do not expose it.

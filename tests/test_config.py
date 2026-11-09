@@ -50,6 +50,7 @@ def test_get_settings_returns_settings(clean_env, monkeypatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
     monkeypatch.setenv("JINA_API_KEY", "jina-key")
 
+    get_settings.cache_clear()  # lru_cache must not leak between tests
     settings = get_settings()
 
     assert isinstance(settings, Settings)

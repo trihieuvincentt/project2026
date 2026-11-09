@@ -1,14 +1,13 @@
-"""Tests for Gemini embedding with fake client (dimension, task type, batching)."""
+"""Tests for Gemini embedding with fake client (dimension, task type, batching, retries)."""
 from __future__ import annotations
 
 import pytest
 
-from app.ingest.embed import embed_documents
+from app.core.retry import TransientError
+from app.ingest.embed import embed_documents, embed_query
 
 
 class _FakeModels:
-    """Stands in for client.models with embed_content."""
-
     def __init__(self, dim: int, calls: list, fail_count: int | None = None) -> None:
         self._dim = dim
         self._calls = calls
@@ -69,3 +68,57 @@ def test_embed_documents_response_count_must_match() -> None:
 
     with pytest.raises(ValueError):
         embed_documents([f"t{i}" for i in range(150)], client=fake, batch_size=100)
+
+
+def test_embed_retries_transient_rate_limit() -> None:
+    """429-style transient failures retry with backoff, then succeed."""
+
+    class FlakyModels:
+        def __init__(self) -> None:
+            self.calls: list = []
+
+        def embed_content(self, *, model, contents, config):
+            self.calls.append(len(contents))
+            if len(self.calls) < 3:
+                raise TransientError("429 rate limited")
+            return type(
+                "R",
+                (),
+                {
+                    "embeddings": [
+                        type("Emb", (), {"values": [0.1] * 3072})
+                        for _ in contents
+                    ]
+                },
+            )()
+
+    class FlakyClient:
+        def __init__(self) -> None:
+            self.models = FlakyModels()
+
+    client = FlakyClient()
+    vectors = embed_documents(["hello"], client=client)
+    assert len(vectors) == 1
+    assert client.models.calls == [1, 1, 1]  # two transient failures retried
+
+
+def test_embed_does_not_retry_permanent_errors() -> None:
+    class PermanentModels:
+        def embed_content(self, *, model, contents, config):
+            raise ValueError("invalid request")
+
+    class PermanentClient:
+        def __init__(self) -> None:
+            self.models = PermanentModels()
+
+    client = PermanentClient()
+    with pytest.raises(ValueError):
+        embed_documents(["hello"], client=client)
+
+
+def test_embed_query_uses_retrieval_query_task_type() -> None:
+    fake = FakeGemini()
+    vector = embed_query("hello world", client=fake)
+
+    assert len(vector) == 3072
+    assert fake.calls[0]["config"].task_type == "RETRIEVAL_QUERY"
