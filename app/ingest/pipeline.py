@@ -1,0 +1,69 @@
+"""End-to-end ingest orchestration: parse -> chunk -> embed -> store."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.core.identity import document_id
+from app.core.qdrant import COLLECTION_NAME, ensure_collection
+from app.ingest.chunk import chunk_document
+from app.ingest.embed import embed_documents
+from app.ingest.parse import DocumentParseError, parse_document
+from app.ingest.sparse import to_sparse_vector
+from app.ingest.store import delete_document, upsert_chunks
+
+
+@dataclass
+class IngestResult:
+    filename: str
+    doc_id: str
+    chunks_count: int
+    error: str | None
+
+
+def ingest_file(
+    path: Path,
+    qdrant_client,
+    embedder=None,
+    collection: str = COLLECTION_NAME,
+) -> IngestResult:
+    """Ingest one file. Same filename replaces the prior document.
+
+    Failure before the delete step (parse/embed) leaves the old document
+    untouched; delete happens only after embedding succeeded.
+    """
+    filename = path.name
+    doc_id = document_id(filename)
+    try:
+        parsed = parse_document(path)
+        chunks = chunk_document(parsed, filename)
+        if not chunks:
+            return IngestResult(filename, str(doc_id), 0, "no content extracted")
+
+        texts = [c.text for c in chunks]
+        dense = embedder(texts) if embedder is not None else embed_documents(texts)
+        sparse = [to_sparse_vector(c.text, c.language) for c in chunks]
+
+        ensure_collection(qdrant_client, collection)
+        delete_document(qdrant_client, collection, doc_id)
+        upsert_chunks(
+            qdrant_client, collection, chunks, dense, sparse, filename=filename
+        )
+        return IngestResult(filename, str(doc_id), len(chunks), None)
+    except DocumentParseError as exc:
+        return IngestResult(filename, str(doc_id), 0, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        return IngestResult(filename, str(doc_id), 0, f"ingest failed: {exc}")
+
+
+def ingest_paths(
+    paths: list[Path],
+    qdrant_client,
+    embedder=None,
+    collection: str = COLLECTION_NAME,
+) -> list[IngestResult]:
+    """Ingest multiple files; per-file failures stay independent."""
+    return [
+        ingest_file(p, qdrant_client=qdrant_client, embedder=embedder, collection=collection)
+        for p in paths
+    ]

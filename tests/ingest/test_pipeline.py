@@ -1,0 +1,129 @@
+"""Tests for end-to-end ingest orchestration with fake Gemini/Qdrant."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import uuid as uuid_mod
+
+from app.core.identity import document_id
+from app.ingest.chunk import Chunk
+from app.ingest.pipeline import IngestResult, ingest_file, ingest_paths
+
+
+class FakeEmbedder:
+    def __call__(self, texts: list[str]) -> list[list[float]]:
+        return [[0.1] * 3072 for _ in texts]
+
+
+class FakeQdrant:
+    def __init__(self) -> None:
+        self.upserted: list = []
+        self.deleted: list = []
+
+    def collection_exists(self, name: str) -> bool:
+        return False  # default: collection missing
+
+    def create_collection(self, **kwargs) -> None:
+        pass  # pretend to create it
+
+    def upsert(self, collection_name, points) -> None:
+        self.upserted.extend(points)
+
+    def delete(self, collection_name, points_selector) -> None:
+        self.deleted.append(points_selector)
+
+
+def make_chunk(filename: str, index: int) -> Chunk:
+    doc_id = document_id(filename)
+    return Chunk(
+        id=uuid_mod.uuid5(doc_id, str(index)),
+        doc_id=doc_id,
+        chunk_index=index,
+        text=f"chunk {index}",
+        page=None,
+        section=None,
+        content_type="text",
+        language="en",
+        image_refs=[],
+    )
+
+
+def write_txt(tmp_path: Path, name: str = "doc.txt") -> Path:
+    p = tmp_path / name
+    p.write_text("hello hybrid search", encoding="utf-8")
+    return p
+
+
+def test_ingest_file_returns_result_with_counts(tmp_path: Path) -> None:
+    qdrant = FakeQdrant()
+    result = ingest_file(
+        write_txt(tmp_path),
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+    )
+
+    assert isinstance(result, IngestResult)
+    assert result.error is None
+    assert result.chunks_count >= 1
+    assert result.doc_id == str(document_id("doc.txt"))
+    assert len(qdrant.upserted) == result.chunks_count
+
+
+def test_same_name_reingest_replaces_old_points(tmp_path: Path) -> None:
+    qdrant = FakeQdrant()
+
+    ingest_file(
+        write_txt(tmp_path),
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+    )
+    # Simulate old points from a prior ingest of the same filename
+    old_doc = document_id("doc.txt")
+    old_points = [make_chunk("doc.txt", 90)]
+    qdrant.upserted.extend(old_points)
+
+    ingest_file(
+        write_txt(tmp_path),
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+    )
+
+    assert len(qdrant.deleted) >= 1  # old document removed on same-name re-ingest
+
+
+def test_failure_before_replacement_keeps_old_document(tmp_path: Path) -> None:
+    class ExplodingEmbedder:
+        def __call__(self, texts):
+            raise RuntimeError("gemini down")
+
+    qdrant = FakeQdrant()
+    result = ingest_file(
+        write_txt(tmp_path),
+        qdrant_client=qdrant,
+        embedder=ExplodingEmbedder(),
+        collection="hybrid_docs",
+    )
+
+    assert result.error is not None
+    assert qdrant.deleted == []  # old document NOT deleted
+
+
+def test_ingest_paths_reports_per_file_results(tmp_path: Path) -> None:
+    qdrant = FakeQdrant()
+    (tmp_path / "bad.exe").write_bytes(b"MZ")
+
+    results = ingest_paths(
+        [write_txt(tmp_path, "a.txt"), tmp_path / "bad.exe"],
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+    )
+
+    assert len(results) == 2
+    assert results[0].error is None
+    assert results[1].error is not None  # unsupported type fails per-file
+    assert results[0].chunks_count >= 1
