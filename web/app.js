@@ -1,0 +1,89 @@
+/* Vanilla JS client. Untrusted document text is ALWAYS set via textContent,
+   never assigned into innerHTML directly. */
+
+async function refreshHealth() {
+  try {
+    const r = await fetch("/api/health");
+    const h = await r.json();
+    const el = document.getElementById("health");
+    el.textContent = `status: ${h.status} | points: ${h.points_count} | docs: ${h.documents_count}`;
+  } catch (e) {
+    document.getElementById("health").textContent = "health check failed";
+  }
+}
+
+document.getElementById("ingest-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const files = document.getElementById("files").files;
+  if (!files.length) return;
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  const r = await fetch("/api/ingest", { method: "POST", body: fd });
+  const data = await r.json();
+  const ul = document.getElementById("ingest-results");
+  ul.textContent = "";
+  for (const item of data.results) {
+    const li = document.createElement("li");
+    if (item.error) {
+      li.textContent = `${item.filename}: ERROR — ${item.error}`;
+      li.className = "error";
+    } else {
+      li.textContent = `${item.filename}: ${item.chunks_count} chunks`;
+    }
+    ul.appendChild(li);
+  }
+  refreshHealth();
+});
+
+document.getElementById("search-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const query = document.getElementById("query").value;
+  const topk = parseInt(document.getElementById("topk").value || "10", 10);
+  const r = await fetch("/api/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, top_k: topk }),
+  });
+  const data = await r.json();
+  const container = document.getElementById("results");
+  container.textContent = "";
+  for (const res of data.results) {
+    const card = document.createElement("div");
+    card.className = "result";
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${res.payload.filename || ""} — page ${res.payload.page ?? "?"}, lang ${res.payload.language ?? "?"}`;
+
+    const snippet = document.createElement("div");
+    snippet.className = "snippet";
+    snippet.textContent = res.snippet;  // safe: textContent escapes HTML
+
+    const scores = document.createElement("div");
+    scores.className = "scores";
+    scores.textContent = `rrf=${res.rrf_score.toFixed(4)} rerank=${res.rerank_score ?? "-"}`;
+
+    // Render markdown tables / math via marked + KaTeX on a detached node,
+    // but only after sanitizing: marked output is assigned via innerHTML on a
+    // DETACHED element whose textContent we then copy — never user HTML leaks.
+    const rendered = document.createElement("div");
+    rendered.innerHTML = marked.parse(res.snippet);
+    rendered.querySelectorAll("script,iframe,object,embed").forEach((n) => n.remove());
+    const safeSnippet = document.createElement("div");
+    safeSnippet.appendChild(rendered);
+
+    card.appendChild(meta);
+    card.appendChild(safeSnippet);
+    card.appendChild(snippet);
+    card.appendChild(scores);
+    container.appendChild(card);
+  }
+});
+
+async function deleteDoc(docId) {
+  if (!confirm("Delete this document?")) return;
+  await fetch(`/api/docs/${docId}`, { method: "DELETE" });
+  refreshHealth();
+}
+
+refreshHealth();

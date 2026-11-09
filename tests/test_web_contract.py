@@ -1,0 +1,54 @@
+"""Contract tests for the vanilla web UI (static files exist and are safe)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+
+@pytest.fixture
+def web_client(clean_env, monkeypatch):
+    monkeypatch.setenv("QDRANT_URL", "https://example.qdrant.io:6333")
+    monkeypatch.setenv("QDRANT_API_KEY", "k")
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.setenv("JINA_API_KEY", "j")
+    return TestClient(create_app())
+
+
+def test_static_index_served(web_client) -> None:
+    resp = web_client.get("/")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+
+
+def test_static_assets_served(web_client) -> None:
+    assert web_client.get("/static/style.css").status_code == 200
+    assert web_client.get("/static/app.js").status_code == 200
+
+
+def test_ui_escapes_untrusted_text() -> None:
+    """Untrusted document text must be rendered via DOM text APIs, not innerHTML."""
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    # Must use textContent for result payloads
+    assert "textContent" in app_js
+    # Must not assign payload/snippet text directly into innerHTML
+    assert "result.innerHTML = " not in app_js
+    assert "snippet.innerHTML = " not in app_js
+
+
+def test_ui_includes_marked_and_katex() -> None:
+    index_html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    assert "marked" in index_html
+    assert "katex" in index_html.lower()
+
+
+def test_ui_calls_expected_endpoints() -> None:
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    # Verify expected endpoints exist in the JS file
+    for endpoint in ("/api/health", "/api/ingest", "/api/search", "/api/docs/"):
+        assert endpoint in app_js

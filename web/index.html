@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hybrid Search RAG</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Hybrid Search RAG</h1>
+    <div id="health" class="health">checking health…</div>
+  </header>
+
+  <main>
+    <section class="upload">
+      <h2>Ingest documents</h2>
+      <form id="ingest-form">
+        <input type="file" id="files" name="files" multiple accept=".txt,.pdf,.docx" />
+        <button type="submit">Upload</button>
+      </form>
+      <ul id="ingest-results"></ul>
+    </section>
+
+    <section class="search">
+      <h2>Search</h2>
+      <form id="search-form">
+        <input type="search" id="query" placeholder="Nhập truy vấn…" required />
+        <input type="number" id="topk" value="10" min="1" max="50" />
+        <button type="submit">Search</button>
+      </form>
+      <div id="results"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

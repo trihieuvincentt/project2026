@@ -1,0 +1,10 @@
+body { font-family: system-ui, sans-serif; max-width: 900px; margin: 0 auto; padding: 1rem; }
+.health { color: #555; font-size: 0.9rem; }
+section { margin: 1.5rem 0; }
+.result { border: 1px solid #ddd; border-radius: 8px; padding: 0.75rem; margin: 0.5rem 0; }
+.result .meta { color: #666; font-size: 0.85rem; }
+.result .snippet { white-space: pre-wrap; }
+.result .scores { font-size: 0.8rem; color: #888; }
+.error { color: #b00; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #ccc; padding: 4px 8px; }
