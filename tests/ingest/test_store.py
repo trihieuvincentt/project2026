@@ -62,3 +62,70 @@ def test_delete_document_filters_by_doc_id() -> None:
     flt = kwargs["points_selector"].filter
     assert flt.must[0].key == "doc_id"
     assert flt.must[0].match.value == str(doc_id)
+
+
+def test_upsert_image_points_writes_image_payload() -> None:
+    from pathlib import Path
+
+    from qdrant_client.models import SparseVector
+
+    from app.core.identity import document_id, image_point_id
+    from app.ingest.caption import CaptionedImage
+    from app.ingest.store import upsert_image_points
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.points = []
+
+        def upsert(self, collection_name, points) -> None:
+            self.points.extend(points)
+
+    client = FakeClient()
+    doc_id = document_id("book.pdf")
+    images = [
+        CaptionedImage(ref=f"{doc_id}_p4_i0.png", path=Path("x.png"), caption="Figure 5-2: RLHF loop.")
+    ]
+
+    count = upsert_image_points(
+        client,
+        "hybrid_docs",
+        doc_id,
+        images,
+        dense_vectors=[[0.5] * 3072],
+        sparse_vectors=[SparseVector(indices=[1], values=[0.7])],
+        filename="book.pdf",
+        language="en",
+    )
+
+    assert count == 1
+    payload = client.points[0].payload
+    assert str(client.points[0].id) == str(image_point_id(doc_id, images[0].ref))
+    assert payload["content_type"] == "image"
+    assert payload["image_ref"] == images[0].ref
+    assert payload["caption"] == "Figure 5-2: RLHF loop."
+    assert payload["text"] == payload["caption"]  # search + grounding read `text`
+    assert payload["page"] == 5  # 0-based _p4 -> page 5
+    assert payload["filename"] == "book.pdf"
+    assert payload["language"] == "en"
+
+
+def test_upsert_image_points_rejects_misaligned_vectors() -> None:
+    from pathlib import Path
+
+    from app.core.identity import document_id
+    from app.ingest.caption import CaptionedImage
+    from app.ingest.store import upsert_image_points
+
+    class FakeClient:
+        def upsert(self, collection_name, points) -> None:
+            raise AssertionError("must not upsert on misaligned input")
+
+    with pytest.raises(ValueError):
+        upsert_image_points(
+            FakeClient(), "hybrid_docs", document_id("a.pdf"),
+            [CaptionedImage("a_p1_i0.png", Path("x.png"), "cap")],
+            dense_vectors=[],
+            sparse_vectors=[],
+            filename="a.pdf",
+            language="en",
+        )

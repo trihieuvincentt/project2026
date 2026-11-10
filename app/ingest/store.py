@@ -5,8 +5,9 @@ import uuid as uuid_mod
 
 from qdrant_client import QdrantClient, models
 
-from app.core.identity import chunk_id, document_id
+from app.core.identity import chunk_id, document_id, image_page_from_ref, image_point_id
 from app.core.qdrant import SPARSE_VECTOR_NAME
+from app.ingest.caption import CaptionedImage
 from app.ingest.chunk import Chunk
 
 
@@ -67,6 +68,50 @@ def upsert_chunks(
             },
         )
         points.append(point)
+
+    client.upsert(collection_name=collection_name, points=points)
+    return len(points)
+
+
+def upsert_image_points(
+    client: QdrantClient,
+    collection_name: str,
+    doc_id: uuid_mod.UUID,
+    images: list[CaptionedImage],
+    dense_vectors: list[list[float]],
+    sparse_vectors: list,
+    filename: str,
+    language: str,
+) -> int:
+    """Upsert one Qdrant point per captioned image; returns number of points."""
+    if len(images) != len(dense_vectors) or len(images) != len(sparse_vectors):
+        raise ValueError("images, dense_vectors, sparse_vectors must align")
+
+    points: list[models.PointStruct] = []
+    for img, dense, sparse in zip(images, dense_vectors, sparse_vectors):
+        page = image_page_from_ref(img.ref)
+        points.append(
+            models.PointStruct(
+                id=str(image_point_id(doc_id, img.ref)),
+                vector={
+                    "": dense,
+                    SPARSE_VECTOR_NAME: sparse,
+                },
+                payload={
+                    "doc_id": str(doc_id),
+                    "filename": filename,
+                    "chunk_index": -1,
+                    "page": page,
+                    "section": None,
+                    "content_type": "image",
+                    "language": language,
+                    "text": img.caption,
+                    "image_refs": [],
+                    "image_ref": img.ref,
+                    "caption": img.caption,
+                },
+            )
+        )
 
     client.upsert(collection_name=collection_name, points=points)
     return len(points)
