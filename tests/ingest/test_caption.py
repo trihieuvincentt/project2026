@@ -65,3 +65,72 @@ def test_image_cap_is_enforced_in_input_order(tmp_path: Path) -> None:
 
     assert len(kept) == MAX_IMAGES_PER_DOC
     assert [i.name for i in kept] == [i.name for i in images[:MAX_IMAGES_PER_DOC]]
+
+
+class FakeCaptioner:
+    def __init__(self, replies: list[str] | None = None, fail: bool = False) -> None:
+        self.calls: list[Path] = []
+        self._replies = replies or []
+        self._fail = fail
+
+    def __call__(self, path: Path, language: str) -> str:
+        self.calls.append(path)
+        if self._fail:
+            raise RuntimeError("vision provider down")
+        return self._replies.pop(0) if self._replies else "A diagram showing an encoder and a decoder."
+
+
+def test_caption_images_returns_captions_in_input_order(tmp_path: Path) -> None:
+    from app.ingest.caption import caption_images
+
+    images = [
+        ExtractedImage("a_p1_i0.png", make_png(tmp_path / "p1.png", 300, 300, (10, 0, 0))),
+        ExtractedImage("a_p2_i0.png", make_png(tmp_path / "p2.png", 300, 300, (20, 0, 0))),
+    ]
+    fake = FakeCaptioner(replies=["First figure.", "Second figure."])
+
+    result = caption_images(images, language="en", captioner=fake)
+
+    assert [c.ref for c in result] == ["a_p1_i0.png", "a_p2_i0.png"]
+    assert [c.caption for c in result] == ["First figure.", "Second figure."]
+    assert len(fake.calls) == 2
+
+
+def test_captioning_failure_skips_only_that_image(tmp_path: Path) -> None:
+    from app.ingest.caption import caption_images
+
+    images = [
+        ExtractedImage("a_p1_i0.png", make_png(tmp_path / "p1.png", 300, 300, (10, 0, 0))),
+        ExtractedImage("a_p2_i0.png", make_png(tmp_path / "p2.png", 300, 300, (20, 0, 0))),
+    ]
+
+    calls = {"n": 0}
+
+    def flaky(path, language):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("vision provider down")
+        return "Survived."
+
+    result = caption_images(images, language="en", captioner=flaky)
+
+    assert [c.ref for c in result] == ["a_p2_i0.png"]
+    assert result[0].caption == "Survived."
+
+
+def test_empty_caption_text_is_skipped(tmp_path: Path) -> None:
+    from app.ingest.caption import caption_images
+
+    images = [ExtractedImage("a_p1_i0.png", make_png(tmp_path / "p1.png", 300, 300))]
+
+    result = caption_images(images, language="en", captioner=lambda p, l: "   ")
+
+    assert result == []
+
+
+def test_caption_images_with_no_captionable_input_makes_no_provider_call() -> None:
+    from app.ingest.caption import caption_images
+
+    fake = FakeCaptioner()
+    assert caption_images([], language="en", captioner=fake) == []
+    assert fake.calls == []
