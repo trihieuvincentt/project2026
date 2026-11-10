@@ -25,9 +25,17 @@ _UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
 
 def _real_search_fn(qdrant):
     from app.search.hybrid import search as hybrid_search
+    from app.search.rerank import rerank_hybrid
+    from app.search.translation import translate_query_to_english
 
     def run(query: str, top_k: int = 10):
-        return hybrid_search(query, top_k=top_k, qdrant_client=qdrant)
+        return hybrid_search(
+            query,
+            top_k=top_k,
+            qdrant_client=qdrant,
+            translate_fn=translate_query_to_english,
+            rerank_fn=rerank_hybrid,
+        )
 
     return run
 
