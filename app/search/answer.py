@@ -59,7 +59,11 @@ def generate_answer(
     sources: list[dict] = []
     for i, r in enumerate(results[:MAX_CONTEXT_SNIPPETS]):
         payload = r.payload or {}
-        text = r.snippet or payload.get("text", "")
+        # Use the FULL chunk text as context (not r.snippet, which is
+        # truncated to 200 chars for display) so an LLM can ground its
+        # answer on the actual document content — e.g. a table that sits
+        # past the snippet boundary.
+        text = payload.get("text") or r.snippet
         context_parts.append(f"[Nguồn {i + 1}] {text}")
         sources.append(
             {

@@ -76,18 +76,11 @@ document.getElementById("search-form").addEventListener("submit", async (ev) => 
     meta.className = "meta";
     meta.textContent = `${res.payload.filename || ""} — page ${res.payload.page ?? "?"}, lang ${res.payload.language ?? "?"}`;
 
-    const snippet = document.createElement("div");
-    snippet.className = "snippet";
-    snippet.textContent = res.snippet;  // safe: textContent escapes HTML
-
-    const scores = document.createElement("div");
-    scores.className = "scores";
-    scores.textContent = `rrf=${res.rrf_score.toFixed(4)} rerank=${res.rerank_score ?? "-"}`;
-
     // Render markdown tables via marked, sanitized by DOMPurify before any
     // innerHTML assignment — untrusted document text never reaches the DOM
     // as unsanitized HTML (script tags, event handlers, javascript: URIs all
-    // stripped by DOMPurify).
+    // stripped by DOMPurify). The raw-text snippet div is deliberately not
+    // appended: it duplicated the rendered content.
     const rendered = document.createElement("div");
     rendered.innerHTML = DOMPurify.sanitize(marked.parse(res.snippet));
     const safeSnippet = document.createElement("div");
@@ -95,7 +88,6 @@ document.getElementById("search-form").addEventListener("submit", async (ev) => 
 
     card.appendChild(meta);
     card.appendChild(safeSnippet);
-    card.appendChild(snippet);
     card.appendChild(scores);
     container.appendChild(card);
   }
