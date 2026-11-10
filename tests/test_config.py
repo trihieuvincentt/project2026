@@ -38,7 +38,7 @@ def test_missing_key_raises_clear_error(clean_env, monkeypatch, missing) -> None
         monkeypatch.setenv(key, value)
 
     with pytest.raises(Exception) as exc_info:
-        Settings()
+        Settings(_env_file=None)  # do not read .env; env vars only
 
     assert missing.lower() in str(exc_info.value).lower()
 

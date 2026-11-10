@@ -27,6 +27,9 @@ class FakeQdrant:
     def create_collection(self, **kwargs) -> None:
         pass  # pretend to create it
 
+    def create_payload_index(self, collection_name: str, field_name: str, field_schema) -> None:
+        pass  # payload index is idempotent; no-op in tests
+
     def upsert(self, collection_name, points) -> None:
         self.upserted.extend(points)
 

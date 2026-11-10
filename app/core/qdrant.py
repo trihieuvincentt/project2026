@@ -16,19 +16,26 @@ def get_qdrant_client(settings: Settings) -> QdrantClient:
 
 
 def ensure_collection(client: QdrantClient, name: str = COLLECTION_NAME) -> None:
-    """Idempotently create the hybrid collection (dense 3072 COSINE + sparse IDF)."""
-    if client.collection_exists(name):
-        return
-    client.create_collection(
+    """Idempotently create the hybrid collection (dense 3072 COSINE + sparse IDF)
+    and the doc_id keyword payload index (required for delete-by-filter)."""
+    if not client.collection_exists(name):
+        client.create_collection(
+            collection_name=name,
+            vectors_config={
+                "": models.VectorParams(size=DENSE_DIM, distance=models.Distance.COSINE),
+            },
+            sparse_vectors_config={
+                SPARSE_VECTOR_NAME: models.SparseVectorParams(
+                    modifier=models.Modifier.IDF,
+                ),
+            },
+        )
+    # create_payload_index is idempotent — runs even for pre-existing
+    # collections created before this index existed.
+    client.create_payload_index(
         collection_name=name,
-        vectors_config={
-            "": models.VectorParams(size=DENSE_DIM, distance=models.Distance.COSINE),
-        },
-        sparse_vectors_config={
-            SPARSE_VECTOR_NAME: models.SparseVectorParams(
-                modifier=models.Modifier.IDF,
-            ),
-        },
+        field_name="doc_id",
+        field_schema=models.PayloadSchemaType.KEYWORD,
     )
 
 

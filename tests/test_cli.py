@@ -29,6 +29,9 @@ def test_cli_ingest_folder_reports_results(tmp_path: Path, monkeypatch) -> None:
             def create_collection(self, **kwargs):
                 pass
 
+            def create_payload_index(self, collection_name: str, field_name: str, field_schema) -> None:
+                pass
+
             def upsert(self, collection_name, points):
                 pass
 

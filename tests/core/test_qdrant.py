@@ -55,6 +55,33 @@ def test_get_collection_stats_returns_point_and_doc_counts() -> None:
     assert documents == 3  # distinct a, b, c
 
 
+def test_ensure_collection_creates_payload_index_for_doc_id() -> None:
+    """Delete-by-filter on doc_id requires a keyword payload index in Qdrant."""
+    from qdrant_client import models
+
+    client = MagicMock()
+    client.collection_exists.return_value = False
+
+    ensure_collection(client, name="hybrid_docs")
+
+    client.create_payload_index.assert_called_once_with(
+        collection_name="hybrid_docs",
+        field_name="doc_id",
+        field_schema=models.PayloadSchemaType.KEYWORD,
+    )
+
+
+def test_ensure_collection_creates_index_even_when_collection_exists() -> None:
+    """Existing collections (created before this fix) must still get the index."""
+    client = MagicMock()
+    client.collection_exists.return_value = True
+
+    ensure_collection(client, name="hybrid_docs")
+
+    client.create_payload_index.assert_called_once()
+    client.create_collection.assert_not_called()
+
+
 def test_get_qdrant_client_uses_settings() -> None:
     from app.core.config import Settings
 
