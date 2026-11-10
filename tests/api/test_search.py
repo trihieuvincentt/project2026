@@ -38,8 +38,18 @@ def search_client(clean_env, monkeypatch):
     monkeypatch.setenv("JINA_API_KEY", "j")
 
     fake = FakeHybridSearch()
-    app = create_app(search_fn=fake)
+    app = create_app(search_fn=fake, answer_fn=_fake_answer_fn)
     return TestClient(app), fake
+
+
+def _fake_answer_fn(query: str, results):
+    from app.search.answer import AnswerResult
+
+    return AnswerResult(
+        answer="Câu trả lời tổng hợp [Nguồn 1]",
+        sources=[{"index": 1, "filename": "f.pdf", "text": "hybrid result text", "score": 0.9}],
+        model="gemini-2.0-flash",
+    )
 
 
 def test_post_search_returns_results(search_client) -> None:
@@ -52,6 +62,9 @@ def test_post_search_returns_results(search_client) -> None:
     assert body["results"][0]["rrf_score"] == pytest.approx(0.9)
     assert body["results"][0]["rerank_score"] == pytest.approx(0.95)
     assert body["results"][0]["snippet"].startswith("hybrid result")
+    assert body["answer"] == "Câu trả lời tổng hợp [Nguồn 1]"
+    assert body["answer_sources"][0]["filename"] == "f.pdf"
+    assert body["answer_model"] == "gemini-2.0-flash"
     assert fake.calls == [("hybrid search", 5)]
 
 
@@ -85,8 +98,24 @@ def test_search_provider_error_returns_503(clean_env, monkeypatch) -> None:
     def failing_search(query, top_k=10):
         raise RuntimeError("qdrant down")
 
-    app = create_app(search_fn=failing_search)
+    app = create_app(search_fn=failing_search, answer_fn=_fake_answer_fn)
     client = TestClient(app)
     resp = client.post("/api/search", json={"query": "x"})
     assert resp.status_code == 503
     assert "qdrant down" in resp.json()["detail"]
+
+
+def test_search_without_answer_fn_still_returns_results(clean_env, monkeypatch) -> None:
+    """Answer generation is optional: search must work with it disabled."""
+    monkeypatch.setenv("QDRANT_URL", "https://example.qdrant.io:6333")
+    monkeypatch.setenv("QDRANT_API_KEY", "k")
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.setenv("JINA_API_KEY", "j")
+
+    app = create_app(search_fn=FakeHybridSearch(), answer_fn=False)
+    client = TestClient(app)
+    resp = client.post("/api/search", json={"query": "x"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["results"]) == 1
+    assert body["answer"] is None

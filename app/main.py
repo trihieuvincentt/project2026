@@ -32,6 +32,12 @@ def _real_search_fn(qdrant):
     return run
 
 
+def _real_answer_fn():
+    from app.search.answer import generate_answer
+
+    return generate_answer
+
+
 def _real_ingest_hook(qdrant):
     from app.ingest.pipeline import ingest_file
 
@@ -78,12 +84,14 @@ def create_app(
     ingest_hook=None,
     upload_dir: Path | None = None,
     max_upload_bytes: int | None = None,
+    answer_fn=None,
 ) -> FastAPI:
     """Build the FastAPI app with real provider-backed defaults.
 
     Every hook parameter is a TEST OVERRIDE: when omitted, the app wires the
     real implementation (Qdrant client from settings, hybrid search with
-    reranking, ingest pipeline, delete with image cleanup).
+    reranking, ingest pipeline, delete with image cleanup, Gemini answer
+    generation). Pass ``answer_fn=False`` to disable answer generation.
     """
     settings = get_settings()
     qdrant = get_qdrant_client(settings)
@@ -101,6 +109,11 @@ def create_app(
     app.include_router(health_router)
 
     search_api._search_fn = search_fn if search_fn is not None else _real_search_fn(qdrant)
+    # answer_fn=False disables generation (search-only mode); None => real Gemini.
+    if answer_fn is False:
+        search_api._answer_fn = None
+    else:
+        search_api._answer_fn = answer_fn if answer_fn is not None else _real_answer_fn()
     app.include_router(search_router)
 
     docs_api._delete_fn = qdrant_delete if qdrant_delete is not None else _real_delete_fn(qdrant)

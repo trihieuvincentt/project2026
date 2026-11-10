@@ -47,6 +47,27 @@ document.getElementById("search-form").addEventListener("submit", async (ev) => 
   const data = await r.json();
   const container = document.getElementById("results");
   container.textContent = "";
+
+  // Generated answer (RAG): model output is untrusted text, rendered as
+  // markdown only after DOMPurify sanitization.
+  const answerBox = document.getElementById("answer");
+  const answerBody = document.getElementById("answer-body");
+  const answerSources = document.getElementById("answer-sources");
+  answerBody.textContent = "";
+  answerSources.textContent = "";
+  if (data.answer) {
+    answerBox.hidden = false;
+    answerBody.innerHTML = DOMPurify.sanitize(marked.parse(data.answer));
+    for (const src of data.answer_sources || []) {
+      const chip = document.createElement("span");
+      chip.className = "source-chip";
+      chip.textContent = `[Nguồn ${src.index}] ${src.filename}`;
+      answerSources.appendChild(chip);
+    }
+  } else {
+    answerBox.hidden = true;
+  }
+
   for (const res of data.results) {
     const card = document.createElement("div");
     card.className = "result";

@@ -8,8 +8,9 @@ from app.search.hybrid import SearchResult, search as hybrid_search
 
 router = APIRouter(prefix="/api")
 
-# Injected by create_app(); tests replace it.
+# Injected by create_app(); tests replace them.
 _search_fn = None
+_answer_fn = None
 
 
 class SearchRequest(BaseModel):
@@ -26,6 +27,9 @@ class ResultOut(BaseModel):
 
 class SearchResponse(BaseModel):
     results: list[ResultOut]
+    answer: str | None = None
+    answer_sources: list[dict] | None = None
+    answer_model: str | None = None
 
 
 def _to_out(r: SearchResult) -> ResultOut:
@@ -45,4 +49,23 @@ def post_search(body: SearchRequest) -> SearchResponse:
         results = _search_fn(body.query, top_k=body.top_k)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return SearchResponse(results=[_to_out(r) for r in results])
+
+    answer = answer_sources = answer_model = None
+    if _answer_fn is not None:
+        try:
+            generated = _answer_fn(body.query, results)
+            answer = generated.answer
+            answer_sources = generated.sources
+            answer_model = generated.model
+        except Exception as exc:  # noqa: BLE001
+            # Generation is best-effort: search results must still be returned.
+            answer = "Xin lỗi, hệ thống đang gặp sự cố khi tạo câu trả lời. Vui lòng thử lại sau."
+            answer_sources = []
+            answer_model = None
+
+    return SearchResponse(
+        results=[_to_out(r) for r in results],
+        answer=answer,
+        answer_sources=answer_sources,
+        answer_model=answer_model,
+    )
