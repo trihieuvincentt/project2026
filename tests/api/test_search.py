@@ -48,7 +48,7 @@ def _fake_answer_fn(query: str, results):
     return AnswerResult(
         answer="Câu trả lời tổng hợp [Nguồn 1]",
         sources=[{"index": 1, "filename": "f.pdf", "text": "hybrid result text", "score": 0.9}],
-        model="gemini-2.0-flash",
+        model="gemini-3.8-flash",
     )
 
 
@@ -64,7 +64,7 @@ def test_post_search_returns_results(search_client) -> None:
     assert body["results"][0]["snippet"].startswith("hybrid result")
     assert body["answer"] == "Câu trả lời tổng hợp [Nguồn 1]"
     assert body["answer_sources"][0]["filename"] == "f.pdf"
-    assert body["answer_model"] == "gemini-2.0-flash"
+    assert body["answer_model"] == "gemini-3.8-flash"
     assert fake.calls == [("hybrid search", 5)]
 
 

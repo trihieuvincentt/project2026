@@ -59,7 +59,7 @@ def test_generate_answer_uses_context_and_cites_sources() -> None:
     assert "LLM providers" in answer.answer
     assert len(answer.sources) == 2
     assert answer.sources[0]["filename"] == "llm_book.pdf"
-    assert answer.model == "gemini-2.0-flash"
+    assert answer.model == "gemini-3.8-flash"
     assert len(fake.calls) == 1
 
 

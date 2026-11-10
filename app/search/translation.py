@@ -6,7 +6,7 @@ from google.genai import types
 
 from app.core.retry import TransientError, with_retries
 
-TRANSLATION_MODEL = "gemini-2.0-flash"
+TRANSLATION_MODEL = "gemini-3.8-flash"  # gemini-2.0-flash retired by Google
 TRANSLATION_ATTEMPTS = 2  # queries are latency-sensitive: one retry only
 
 

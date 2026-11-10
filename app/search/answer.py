@@ -14,7 +14,9 @@ from google.genai import types
 from app.core.config import get_settings
 from app.core.retry import TransientError, with_retries
 
-ANSWER_MODEL = "gemini-2.0-flash"
+# gemini-2.0-flash was retired by Google (404 "no longer available");
+# the API now points to the 3.8 generation for generateContent.
+ANSWER_MODEL = "gemini-3.8-flash"
 MAX_CONTEXT_SNIPPETS = 5
 
 
