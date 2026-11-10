@@ -89,7 +89,9 @@ def search(
     response = qdrant_client.query_points(
         collection_name=COLLECTION_NAME,
         prefetch=prefetches,
-        fusion=models.Fusion.RRF,
+        # RRF fusion is the main query over the prefetches (query_points has
+        # no top-level `fusion` kwarg in qdrant-client >=1.10).
+        query=models.FusionQuery(fusion=models.Fusion.RRF),
         limit=RERANK_CANDIDATE_LIMIT,
         with_payload=True,
     )

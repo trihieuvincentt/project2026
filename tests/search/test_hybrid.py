@@ -70,7 +70,12 @@ def test_search_builds_dense_and_sparse_prefetches_per_variant() -> None:
     sparse_count = sum(1 for p in prefetches if isinstance(p.query, SparseVector))
     assert dense_count == 2
     assert sparse_count == 2
-    assert fake.query_calls[0]["fusion"] is not None  # server-side RRF
+    query = fake.query_calls[0]["query"]
+    # RRF fusion is the main query over the prefetches (server-side).
+    from qdrant_client.models import FusionQuery
+
+    assert isinstance(query, FusionQuery)
+    assert query.fusion is not None
 
 
 def test_translation_prefetch_uses_en_namespace() -> None:
