@@ -2,11 +2,15 @@
 
 This is the RAG generation step: after hybrid search returns candidate chunks,
 an LLM (Gemini) reads the snippets and produces a grounded answer with source
-citations. Transient provider failures (timeouts, 429/5xx) are retried once;
-any final failure degrades gracefully with an error message instead of
-crashing the search response.
+citations. Retrieved images (payload content_type == "image") are attached as
+real image bytes so the model can answer about details visible only inside the
+figure. Transient provider failures (timeouts, 429/5xx) are retried once; any
+final failure degrades gracefully with an error message instead of crashing
+the search response.
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 from google import genai
 from google.genai import types
@@ -18,6 +22,8 @@ from app.core.retry import TransientError, with_retries
 # the API now points to the 3.8 generation for generateContent.
 ANSWER_MODEL = "gemini-3.8-flash"
 MAX_CONTEXT_SNIPPETS = 5
+MAX_CONTEXT_IMAGES = 3
+DEFAULT_IMAGES_DIR = Path("data/images")
 
 
 class AnswerResult:
@@ -29,10 +35,31 @@ class AnswerResult:
         self.model = model
 
 
+def _image_parts(image_results: list, base: Path) -> list:
+    """Read image bytes for retrieved image points, guarded to images_dir."""
+    parts: list = []
+    resolved_base = base.resolve()
+    for r in image_results:
+        image_ref = str((r.payload or {}).get("image_ref", ""))
+        if not image_ref or "\\" in image_ref or "/" in image_ref:
+            continue  # hostile or malformed ref
+        candidate = (base / image_ref).resolve()
+        if resolved_base not in candidate.parents:
+            continue  # must stay inside images_dir
+        try:
+            data = candidate.read_bytes()
+        except OSError:
+            continue
+        mime = "image/jpeg" if candidate.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
+        parts.append(types.Part.from_bytes(data=data, mime_type=mime))
+    return parts
+
+
 def generate_answer(
     query: str,
     results: list,
     client=None,
+    images_dir: Path | None = None,
 ) -> AnswerResult:
     """Generate a grounded answer from retrieved search results.
 
@@ -88,19 +115,21 @@ def generate_answer(
     )
 
     def call() -> str:
+        image_results = [
+            r for r in results[:MAX_CONTEXT_SNIPPETS]
+            if (r.payload or {}).get("content_type") == "image"
+        ][:MAX_CONTEXT_IMAGES]
+        parts = [
+            types.Part.from_text(
+                text=f"Câu hỏi: {query}\n\nTài liệu tham khảo:\n{context}\n\n{system_instruction}"
+            )
+        ]
+        if image_results:
+            parts.extend(_image_parts(image_results, images_dir or DEFAULT_IMAGES_DIR))
         try:
             response = client.models.generate_content(
                 model=ANSWER_MODEL,
-                contents=[
-                    types.Content(
-                        role="user",
-                        parts=[
-                            types.Part.from_text(
-                                text=f"Câu hỏi: {query}\n\nTài liệu tham khảo:\n{context}\n\n{system_instruction}"
-                            )
-                        ],
-                    )
-                ],
+                contents=[types.Content(role="user", parts=parts)],
                 config=types.GenerateContentConfig(temperature=0.3),
             )
         except TimeoutError as exc:

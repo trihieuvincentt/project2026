@@ -19,7 +19,13 @@ class _FakeModels:
         prompt = "".join(
             part.text or "" for content in contents for part in content.parts
         )
-        self._calls.append({"model": model, "prompt": prompt})
+        self._calls.append(
+            {
+                "model": model,
+                "prompt": prompt,
+                "parts": [part for content in contents for part in content.parts],
+            }
+        )
         if self._fail:
             raise TimeoutError("gemini answer generation timed out")
         return _FakeResponse(self._reply)
@@ -31,6 +37,10 @@ class FakeGemini:
     def __init__(self, reply: str = "Câu trả lời mẫu", fail: bool = False) -> None:
         self.calls: list = []
         self.models = _FakeModels(reply, self.calls, fail)
+
+    @property
+    def last_parts(self) -> list:
+        return self.calls[-1]["parts"]
 
 
 class _SearchResult:
@@ -116,3 +126,63 @@ def test_generate_answer_handles_provider_failure_gracefully() -> None:
 
     assert "sự cố" in answer.answer or "lỗi" in answer.answer.lower()
     assert answer.sources == []
+
+
+def _image_result(image_ref: str, caption: str) -> _SearchResult:
+    return _SearchResult(
+        payload={"filename": "book.pdf", "content_type": "image", "image_ref": image_ref, "text": caption},
+        rrf_score=0.8,
+        snippet=caption,
+    )
+
+
+def test_generate_answer_attaches_image_bytes_for_image_results(tmp_path) -> None:
+    from PIL import Image
+
+    ref = "doc_p4_i0.png"
+    Image.new("RGB", (64, 64), (0, 128, 255)).save(tmp_path / ref)
+
+    fake = FakeGemini()
+    generate_answer("Hình này mô tả gì?", [_image_result(ref, "A blue square.")], client=fake, images_dir=tmp_path)
+
+    parts = fake.last_parts
+    assert any(getattr(p, "inline_data", None) is not None for p in parts), "image bytes must be attached"
+    assert any(getattr(p, "text", None) and "A blue square." in p.text for p in parts)
+
+
+def test_missing_image_file_is_skipped_not_fatal(tmp_path) -> None:
+    fake = FakeGemini()
+    answer = generate_answer(
+        "Hình này mô tả gì?",
+        [_image_result("absent_p1_i0.png", "Caption only.")],
+        client=fake,
+        images_dir=tmp_path,
+    )
+
+    assert "Caption only." in fake.calls[0]["prompt"]
+    assert answer.answer == "Câu trả lời mẫu"
+
+
+def test_at_most_three_images_are_attached(tmp_path) -> None:
+    from PIL import Image
+
+    refs = [f"doc_p{i}_i0.png" for i in range(5)]
+    for i, ref in enumerate(refs):
+        Image.new("RGB", (64, 64), (i, 0, 0)).save(tmp_path / ref)
+
+    fake = FakeGemini()
+    generate_answer("q", [_image_result(r, f"Caption {r}") for r in refs], client=fake, images_dir=tmp_path)
+
+    attached = [p for p in fake.last_parts if getattr(p, "inline_data", None) is not None]
+    assert len(attached) == 3
+
+
+def test_image_ref_cannot_escape_images_dir(tmp_path) -> None:
+    """A hostile image_ref must not read outside images_dir."""
+    outside = tmp_path.parent / "secret.png"
+    outside.write_bytes(b"\x89PNG\r\n\x1a\nnot-really")
+
+    fake = FakeGemini()
+    generate_answer("q", [_image_result("../secret.png", "Cap.")], client=fake, images_dir=tmp_path)
+
+    assert all(getattr(p, "inline_data", None) is None for p in fake.last_parts)

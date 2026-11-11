@@ -110,6 +110,7 @@ def create_app(
         pass
 
     app = FastAPI(title="Hybrid Search RAG", version="0.1.0")
+    effective_images = images_dir or _IMAGES_DIR
 
     app.dependency_overrides[QdrantHealthDependency] = lambda: (
         qdrant_health if qdrant_health is not None else _real_health_dependency(qdrant)
@@ -120,8 +121,11 @@ def create_app(
     # answer_fn=False disables generation (search-only mode); None => real Gemini.
     if answer_fn is False:
         search_api._answer_fn = None
+    elif answer_fn is not None:
+        search_api._answer_fn = answer_fn
     else:
-        search_api._answer_fn = answer_fn if answer_fn is not None else _real_answer_fn()
+        real_answer = _real_answer_fn()
+        search_api._answer_fn = lambda q, r: real_answer(q, r, images_dir=effective_images)
     app.include_router(search_router)
 
     docs_api._delete_fn = qdrant_delete if qdrant_delete is not None else _real_delete_fn(qdrant)
@@ -136,7 +140,6 @@ def create_app(
 
     # Static UI + extracted images
     app.mount("/static", StaticFiles(directory=str(_WEB_DIR)), name="static")
-    effective_images = images_dir or _IMAGES_DIR
     effective_images.mkdir(parents=True, exist_ok=True)
     app.mount("/images", StaticFiles(directory=str(effective_images)), name="images")
 
