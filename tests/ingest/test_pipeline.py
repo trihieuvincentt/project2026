@@ -164,3 +164,99 @@ def test_pipeline_extracts_images_with_doc_id_prefix(tmp_path: Path) -> None:
     # Chunk payload carries the image ref
     payload0 = qdrant.upserted[0].payload
     assert payload0["image_refs"], "first chunk must reference the image"
+
+
+def build_pdf_with_big_image(path: Path) -> Path:
+    """A PDF page whose embedded image survives both size floors.
+
+    The PNG is random noise so it compresses to well over the 5 KB floor
+    (a flat-colour PNG would be filtered out by select_captionable).
+    """
+    import io
+    import random
+
+    import pymupdf
+    from PIL import Image
+
+    rng = random.Random(7)
+    noise = Image.frombytes(
+        "RGB", (200, 200), bytes(rng.randrange(256) for _ in range(200 * 200 * 3))
+    )
+    buf = io.BytesIO()
+    noise.save(buf, format="PNG")
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=600)
+    page.insert_image(pymupdf.Rect(50, 50, 450, 450), stream=buf.getvalue())
+    page.insert_text((72, 520), "A page with a large decorative figure")
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def test_ingest_captions_images_and_upserts_image_points(tmp_path: Path) -> None:
+    pdf = build_pdf_with_big_image(tmp_path / "fig.pdf")
+    qdrant = FakeQdrant()
+    seen: list = []
+
+    def fake_captioner(path, language):
+        seen.append(path)
+        return "A large teal square figure."
+
+    result = ingest_file(
+        pdf,
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+        images_dir=tmp_path / "images",
+        captioner=fake_captioner,
+    )
+
+    assert result.error is None
+    assert result.images_count == 1
+    image_points = [p for p in qdrant.upserted if p.payload.get("content_type") == "image"]
+    assert len(image_points) == 1
+    assert image_points[0].payload["caption"] == "A large teal square figure."
+    assert image_points[0].payload["text"] == "A large teal square figure."
+
+
+def test_captioning_failure_still_ingests_text(tmp_path: Path) -> None:
+    pdf = build_pdf_with_big_image(tmp_path / "fig2.pdf")
+    qdrant = FakeQdrant()
+
+    def broken_captioner(path, language):
+        raise RuntimeError("vision down")
+
+    result = ingest_file(
+        pdf,
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+        images_dir=tmp_path / "images",
+        captioner=broken_captioner,
+    )
+
+    assert result.error is None
+    assert result.chunks_count >= 1
+    assert result.images_count == 0
+    assert any(p.payload.get("content_type") != "image" for p in qdrant.upserted)
+
+
+def test_reingest_produces_identical_image_point_ids(tmp_path: Path) -> None:
+    pdf = build_pdf_with_big_image(tmp_path / "fig3.pdf")
+    qdrant = FakeQdrant()
+    kwargs = dict(
+        qdrant_client=qdrant,
+        embedder=FakeEmbedder(),
+        collection="hybrid_docs",
+        images_dir=tmp_path / "images",
+        captioner=lambda p, l: "Stable caption.",
+    )
+
+    ingest_file(pdf, **kwargs)
+    first_ids = {str(p.id) for p in qdrant.upserted if p.payload.get("content_type") == "image"}
+    qdrant.upserted.clear()
+    ingest_file(pdf, **kwargs)
+    second_ids = {str(p.id) for p in qdrant.upserted if p.payload.get("content_type") == "image"}
+
+    assert first_ids and first_ids == second_ids
