@@ -76,6 +76,18 @@ document.getElementById("search-form").addEventListener("submit", async (ev) => 
     meta.className = "meta";
     meta.textContent = `${res.payload.filename || ""} — page ${res.payload.page ?? "?"}, lang ${res.payload.language ?? "?"}`;
 
+    card.appendChild(meta);
+
+    // Image results: render the actual image from /images (image_ref is
+    // server-generated, but URL-encode anyway and never build HTML strings).
+    if (res.payload.content_type === "image" && res.payload.image_ref) {
+      const img = document.createElement("img");
+      img.className = "result-image";
+      img.alt = res.payload.caption || "";
+      img.src = "/images/" + encodeURIComponent(res.payload.image_ref);
+      card.appendChild(img);
+    }
+
     // Render markdown tables via marked, sanitized by DOMPurify before any
     // innerHTML assignment — untrusted document text never reaches the DOM
     // as unsanitized HTML (script tags, event handlers, javascript: URIs all
@@ -86,7 +98,10 @@ document.getElementById("search-form").addEventListener("submit", async (ev) => 
     const safeSnippet = document.createElement("div");
     safeSnippet.appendChild(rendered);
 
-    card.appendChild(meta);
+    const scores = document.createElement("div");
+    scores.className = "scores";
+    scores.textContent = `rrf=${res.rrf_score.toFixed(4)} rerank=${res.rerank_score ?? "-"}`;
+
     card.appendChild(safeSnippet);
     card.appendChild(scores);
     container.appendChild(card);

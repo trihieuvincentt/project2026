@@ -58,3 +58,18 @@ def test_ui_calls_expected_endpoints() -> None:
     # Verify expected endpoints exist in the JS file
     for endpoint in ("/api/health", "/api/ingest", "/api/search", "/api/docs/"):
         assert endpoint in app_js
+
+
+def test_ui_renders_image_results_from_images_route() -> None:
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'content_type === "image"' in app_js or 'content_type == "image"' in app_js
+    assert "/images/" in app_js
+
+
+def test_ui_image_source_is_encoded_not_interpolated_raw() -> None:
+    """image_ref comes from the index; it must be URL-encoded and set via a
+    property assignment, never concatenated into innerHTML."""
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert "encodeURIComponent" in app_js
+    image_html = [ln for ln in app_js.splitlines() if "img" in ln and "innerHTML" in ln]
+    assert image_html == [], "image markup must be built with createElement, not innerHTML"
