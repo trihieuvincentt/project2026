@@ -6,6 +6,7 @@ import uuid as uuid_mod
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/api")
 
@@ -59,7 +60,9 @@ async def post_ingest(files: list[UploadFile] = File(...)) -> dict:
                         raise ValueError("file exceeds maximum allowed size")
                     fh.write(chunk)
 
-            result = _ingest_hook(temp_path, original_name)
+            # Captioning a 40-image PDF can take minutes: run the sync hook
+            # in a worker thread so the event loop keeps serving other requests.
+            result = await run_in_threadpool(_ingest_hook, temp_path, original_name)
             results.append(result)
         except ValueError as exc:
             results.append(

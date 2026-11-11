@@ -134,3 +134,41 @@ def test_caption_images_with_no_captionable_input_makes_no_provider_call() -> No
     fake = FakeCaptioner()
     assert caption_images([], language="en", captioner=fake) == []
     assert fake.calls == []
+
+
+def test_oversized_image_is_skipped_not_raised(tmp_path: Path) -> None:
+    """A PNG header declaring more pixels than PIL's bomb limit must be
+    skipped, not raise: one huge image must never fail the whole ingest."""
+    import struct
+    import zlib
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data))
+        )
+
+    width, height = 9_000, 20_000  # 180M pixels > PIL's 178,956,970 limit
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    oversized = tmp_path / "huge.png"
+    # Pad with junk IDAT so the file clears the 5 KB byte floor and the
+    # bomb check inside Image.open is actually reached.
+    oversized.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(b"\x00") + b"junk" * 2000)
+        + chunk(b"IEND", b"")
+    )
+    assert oversized.stat().st_size >= 5000
+
+    assert select_captionable([ExtractedImage("a_p1_i0.png", oversized)]) == []
+
+
+def test_corrupt_image_file_is_skipped_not_raised(tmp_path: Path) -> None:
+    """Bytes that are not a decodable image must be skipped, not raise."""
+    corrupt = tmp_path / "corrupt.png"
+    corrupt.write_bytes(b"\x89PNG\r\n\x1a\n" + b"garbage" * 5000)
+
+    assert select_captionable([ExtractedImage("a_p2_i0.png", corrupt)]) == []

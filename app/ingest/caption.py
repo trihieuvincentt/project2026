@@ -33,7 +33,11 @@ class CaptionedImage:
 
 
 def _eligible(img: ExtractedImage) -> bool:
-    """True when the image is big enough and readable to be worth captioning."""
+    """True when the image is big enough and readable to be worth captioning.
+
+    A predicate must never raise: any failure (missing file, corrupt data,
+    PIL's DecompressionBombError on huge headers) means "skip this image".
+    """
     if img.path is None:
         return False
     try:
@@ -42,7 +46,7 @@ def _eligible(img: ExtractedImage) -> bool:
             return False
         with Image.open(img.path) as opened:
             width, height = opened.size
-    except OSError:
+    except Exception:  # noqa: BLE001 — any read/decode failure skips the image
         return False
     return width >= MIN_IMAGE_PX and height >= MIN_IMAGE_PX
 

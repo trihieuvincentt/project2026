@@ -28,7 +28,10 @@ document.getElementById("ingest-form").addEventListener("submit", async (ev) => 
       li.textContent = `${item.filename}: ERROR — ${item.error}`;
       li.className = "error";
     } else {
-      li.textContent = `${item.filename}: ${item.chunks_count} chunks`;
+      li.textContent =
+        item.images_count > 0
+          ? `${item.filename}: ${item.chunks_count} chunks, ${item.images_count} images`
+          : `${item.filename}: ${item.chunks_count} chunks`;
     }
     ul.appendChild(li);
   }

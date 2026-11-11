@@ -55,6 +55,7 @@ def _real_ingest_hook(qdrant):
             "filename": result.filename,
             "doc_id": result.doc_id,
             "chunks_count": result.chunks_count,
+            "images_count": result.images_count,
             "error": result.error,
         }
 
