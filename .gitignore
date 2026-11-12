@@ -20,6 +20,9 @@ venv/
 data/images/*
 !data/images/.gitkeep
 
+# Worktrees
+.worktrees/
+
 # Superpowers scratch workspace
 .superpowers/
 
