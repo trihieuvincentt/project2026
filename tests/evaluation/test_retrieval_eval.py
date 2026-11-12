@@ -8,7 +8,9 @@ import pytest
 
 from app.evaluation.retrieval_eval import (
     GoldenCase,
+    aggregate,
     load_golden_set,
+    rank_case,
     source_key,
 )
 
@@ -82,3 +84,67 @@ def test_source_key_distinguishes_text_and_image() -> None:
     assert source_key(text) == "book.pdf#chunk:2"
     assert source_key(image) == "book.pdf#image:doc_p4_i0.png"
     assert source_key(text) != source_key(image)
+
+
+def _case(expected, acceptable=None) -> GoldenCase:
+    return GoldenCase(
+        id="g1", question="q", language="vi", kind="text",
+        expected=expected, acceptable=acceptable or [], notes="",
+    )
+
+
+def test_rank_case_finds_expected_source() -> None:
+    case = _case([{"filename": "book.pdf", "chunk_index": 2}])
+    ranked = [
+        {"filename": "other.pdf", "chunk_index": 0, "content_type": "markdown"},
+        {"filename": "book.pdf", "chunk_index": 2, "content_type": "markdown"},
+    ]
+
+    row = rank_case(case, ranked)
+
+    assert row["hit"] is True
+    assert row["rank"] == 2
+
+
+def test_rank_case_accepts_acceptable_source() -> None:
+    case = _case(
+        [{"filename": "book.pdf", "chunk_index": 2}],
+        acceptable=[{"filename": "book.pdf", "chunk_index": 5}],
+    )
+    ranked = [{"filename": "book.pdf", "chunk_index": 5, "content_type": "markdown"}]
+
+    assert rank_case(case, ranked)["hit"] is True
+
+
+def test_rank_case_miss_returns_no_rank() -> None:
+    case = _case([{"filename": "book.pdf", "chunk_index": 2}])
+    ranked = [{"filename": "other.pdf", "chunk_index": 0, "content_type": "markdown"}]
+
+    row = rank_case(case, ranked)
+
+    assert row["hit"] is False
+    assert row["rank"] is None
+
+
+def test_aggregate_computes_recall_and_mrr() -> None:
+    rows = [
+        {"id": "g1", "hit": True, "rank": 1},
+        {"id": "g2", "hit": True, "rank": 4},
+        {"id": "g3", "hit": False, "rank": None},
+    ]
+
+    summary = aggregate(rows)
+
+    assert summary["cases"] == 3
+    assert summary["recall@3"] == pytest.approx(1 / 3)
+    assert summary["recall@5"] == pytest.approx(2 / 3)
+    assert summary["mrr"] == pytest.approx((1 + 0.25 + 0) / 3)
+
+
+def test_aggregate_lists_missing_sources() -> None:
+    rows = [
+        {"id": "g1", "hit": False, "rank": None, "missing_source": "book.pdf#chunk:2"},
+        {"id": "g2", "hit": True, "rank": 1},
+    ]
+
+    assert aggregate(rows)["missing_sources"] == ["g1"]

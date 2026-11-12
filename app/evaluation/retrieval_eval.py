@@ -63,3 +63,44 @@ def source_key(payload: dict) -> str:
     if payload.get("content_type") == "image" or "image_ref" in payload:
         return f"{filename}#image:{payload.get('image_ref')}"
     return f"{filename}#chunk:{payload.get('chunk_index')}"
+
+
+def case_expected_keys(case: GoldenCase) -> set[str]:
+    """Keys of the case's expected + acceptable sources."""
+    return {source_key(src) for src in case.expected} | {
+        source_key(src) for src in case.acceptable
+    }
+
+
+def rank_case(case: GoldenCase, ranked_payloads: list[dict]) -> dict:
+    """Rank one case against retrieved payloads in best-first order.
+
+    Returns {"id", "hit", "rank", "expected_keys"}; rank is the 1-based
+    position of the best matching source, None when nothing matched. A miss
+    row also carries the expected keys as "missing_source" so the report can
+    flag cases whose source no longer exists in the index.
+    """
+    expected = case_expected_keys(case)
+    for position, payload in enumerate(ranked_payloads, start=1):
+        if source_key(payload) in expected:
+            return {"id": case.id, "hit": True, "rank": position, "expected_keys": sorted(expected)}
+    return {
+        "id": case.id,
+        "hit": False,
+        "rank": None,
+        "expected_keys": sorted(expected),
+        "missing_source": ", ".join(sorted(expected)),
+    }
+
+
+def aggregate(rows: list[dict], k_values: tuple[int, ...] = (3, 5)) -> dict:
+    """Aggregate per-case rows into recall@k, MRR, and missing sources."""
+    total = len(rows)
+    summary: dict = {"cases": total}
+    for k in k_values:
+        hits = sum(1 for r in rows if r.get("rank") is not None and r["rank"] <= k)
+        summary[f"recall@{k}"] = hits / total if total else 0.0
+    rr = sum(1.0 / r["rank"] for r in rows if r.get("rank") is not None)
+    summary["mrr"] = rr / total if total else 0.0
+    summary["missing_sources"] = [r["id"] for r in rows if r.get("missing_source")]
+    return summary
