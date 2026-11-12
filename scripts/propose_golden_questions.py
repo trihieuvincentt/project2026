@@ -134,6 +134,29 @@ def _scroll_payloads(client, collection_name: str, limit: int) -> list[dict]:
     return payloads
 
 
+def to_golden_cases(proposals: list[dict]) -> list[dict]:
+    """Candidate records in golden-case shape with provisional ids (c01, …),
+    so lines kept verbatim load through load_golden_set without edits."""
+    records: list[dict] = []
+    for index, item in enumerate(proposals, start=1):
+        records.append(
+            {
+                "id": f"c{index:02d}",
+                "question": item["question"],
+                "language": item["language"],
+                "kind": "image" if item["image_ref"] else "text",
+                "expected": (
+                    [{"filename": item["filename"], "image_ref": item["image_ref"]}]
+                    if item["image_ref"]
+                    else [{"filename": item["filename"], "chunk_index": item["chunk_index"]}]
+                ),
+                "acceptable": [],
+                "notes": "proposed by gemini — review before keeping",
+            }
+        )
+    return records
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Propose candidate golden questions from the indexed corpus."
@@ -161,19 +184,7 @@ def main() -> None:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:
-        for item in proposals:
-            record = {
-                "question": item["question"],
-                "language": item["language"],
-                "kind": "image" if item["image_ref"] else "text",
-                "expected": (
-                    [{"filename": item["filename"], "image_ref": item["image_ref"]}]
-                    if item["image_ref"]
-                    else [{"filename": item["filename"], "chunk_index": item["chunk_index"]}]
-                ),
-                "acceptable": [],
-                "notes": "proposed by gemini — review before keeping",
-            }
+        for record in to_golden_cases(proposals):
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     print(f"wrote {len(proposals)} candidates to {args.out}")
 

@@ -1,10 +1,15 @@
 """Tests for golden-question proposal (provider call is faked)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+from app.evaluation.retrieval_eval import load_golden_set
 from scripts.propose_golden_questions import (
     build_prompt,
     propose_questions,
     sample_sources,
+    to_golden_cases,
 )
 
 
@@ -81,3 +86,22 @@ def test_sample_sources_spreads_across_documents() -> None:
 
     assert len(sampled) == 4
     assert len({p["filename"] for p in sampled}) == 2
+
+
+def test_to_golden_cases_assigns_unique_ids_and_loads(tmp_path: Path) -> None:
+    out = tmp_path / "candidates.jsonl"
+    with open(out, "w", encoding="utf-8") as fh:
+        for record in to_golden_cases(
+            [
+                {"question": "Q1?", "language": "vi", "kind": "text",
+                 "filename": "a.pdf", "chunk_index": 3, "image_ref": None},
+                {"question": "Q2?", "language": "en", "kind": "image",
+                 "filename": "a.pdf", "chunk_index": -1, "image_ref": "doc_p1_i0.png"},
+            ]
+        ):
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    cases = load_golden_set(out)
+
+    assert [c.id for c in cases] == ["c01", "c02"]
+    assert cases[1].kind == "image"

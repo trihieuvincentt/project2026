@@ -37,6 +37,57 @@ def test_run_measurement_reports_a_miss() -> None:
     assert summary["recall@3"] == 0.0
 
 
+def test_run_measurement_flags_a_source_absent_from_the_index() -> None:
+    def fake_search(query, top_k=10, **kwargs):
+        return [{"filename": "z.pdf", "chunk_index": 9, "content_type": "markdown"}]
+
+    rows, summary = run_measurement(
+        [_case("g1", 0)], fake_search, existing_keys={"a.pdf#chunk:5"}
+    )
+
+    assert rows[0]["missing_source"] == "a.pdf#chunk:0"
+    assert summary["missing_sources"] == ["g1"]
+
+
+def test_run_measurement_does_not_flag_an_existing_source_as_missing() -> None:
+    def fake_search(query, top_k=10, **kwargs):
+        return [{"filename": "z.pdf", "chunk_index": 9, "content_type": "markdown"}]
+
+    rows, summary = run_measurement(
+        [_case("g1", 0)], fake_search, existing_keys={"a.pdf#chunk:0"}
+    )
+
+    assert "missing_source" not in rows[0]
+    assert summary["missing_sources"] == []
+
+
+def test_run_measurement_survives_a_failing_case() -> None:
+    def flaky_search(query, top_k=10, **kwargs):
+        if query == "qg2":
+            raise RuntimeError("provider hiccup")
+        return [{"filename": "a.pdf", "chunk_index": 0, "content_type": "markdown"}]
+
+    rows, summary = run_measurement([_case("g1", 0), _case("g2", 0)], flaky_search)
+
+    assert len(rows) == 2
+    assert "provider hiccup" in rows[1]["error"]
+    assert summary["cases"] == 2
+    assert summary["recall@3"] == 0.5
+
+
+def test_format_report_lists_errored_cases() -> None:
+    rows = [
+        {"id": "g1", "hit": True, "rank": 1, "question": "q1", "expected": "a.pdf#chunk:0"},
+        {"id": "g2", "hit": False, "rank": None, "question": "q2",
+         "expected": "a.pdf#chunk:1", "error": "provider hiccup"},
+    ]
+    summary = {"cases": 2, "recall@3": 0.5, "recall@5": 0.5, "mrr": 0.5, "missing_sources": []}
+
+    report = format_report(rows, summary, generated_at="2026-11-11")
+
+    assert "provider hiccup" in report
+
+
 def test_format_report_contains_table_and_metrics() -> None:
     rows = [{"id": "g1", "hit": True, "rank": 2, "question": "q1", "expected": "a.pdf#chunk:0"}]
     summary = {"cases": 1, "recall@3": 1.0, "recall@5": 1.0, "mrr": 0.5, "missing_sources": []}

@@ -126,6 +126,15 @@ def test_rank_case_miss_returns_no_rank() -> None:
     assert row["rank"] is None
 
 
+def test_rank_case_does_not_claim_a_source_is_missing() -> None:
+    case = _case([{"filename": "book.pdf", "chunk_index": 2}])
+    ranked = [{"filename": "other.pdf", "chunk_index": 0, "content_type": "markdown"}]
+
+    row = rank_case(case, ranked)
+
+    assert "missing_source" not in row
+
+
 def test_aggregate_computes_recall_and_mrr() -> None:
     rows = [
         {"id": "g1", "hit": True, "rank": 1},

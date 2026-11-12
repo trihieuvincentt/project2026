@@ -77,20 +77,31 @@ def rank_case(case: GoldenCase, ranked_payloads: list[dict]) -> dict:
 
     Returns {"id", "hit", "rank", "expected_keys"}; rank is the 1-based
     position of the best matching source, None when nothing matched. A miss
-    row also carries the expected keys as "missing_source" so the report can
-    flag cases whose source no longer exists in the index.
+    is just a miss here — whether the expected source still exists in the
+    index is decided by classify_missing against the live index keys.
     """
     expected = case_expected_keys(case)
     for position, payload in enumerate(ranked_payloads, start=1):
         if source_key(payload) in expected:
             return {"id": case.id, "hit": True, "rank": position, "expected_keys": sorted(expected)}
-    return {
-        "id": case.id,
-        "hit": False,
-        "rank": None,
-        "expected_keys": sorted(expected),
-        "missing_source": ", ".join(sorted(expected)),
-    }
+    return {"id": case.id, "hit": False, "rank": None, "expected_keys": sorted(expected)}
+
+
+def classify_missing(rows: list[dict], existing_keys: set[str]) -> list[dict]:
+    """Flag a miss as MISSING SOURCE only when none of its expected keys
+    exist in the index; a genuine retrieval miss (source exists, ranked low
+    or not at all) is left unflagged.
+    """
+    out: list[dict] = []
+    for row in rows:
+        row = dict(row)
+        keys = row.get("expected_keys") or []
+        if row.get("hit") or any(k in existing_keys for k in keys):
+            row.pop("missing_source", None)
+        else:
+            row["missing_source"] = ", ".join(sorted(keys))
+        out.append(row)
+    return out
 
 
 def aggregate(rows: list[dict], k_values: tuple[int, ...] = (3, 5)) -> dict:

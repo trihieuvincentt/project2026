@@ -12,6 +12,8 @@ from pathlib import Path
 from app.evaluation.retrieval_eval import (
     GoldenCase,
     aggregate,
+    case_expected_keys,
+    classify_missing,
     load_golden_set,
     rank_case,
     source_key,
@@ -24,23 +26,39 @@ def _payload_of(result) -> dict:
     return payload if payload is not None else result
 
 
-def run_measurement(cases, search_fn, top_k: int = 10) -> tuple[list[dict], dict]:
-    """Run search_fn over every case; return per-case rows and the aggregate."""
+def run_measurement(
+    cases, search_fn, top_k: int = 10, existing_keys: set[str] | None = None
+) -> tuple[list[dict], dict]:
+    """Run search_fn over every case; return per-case rows and the aggregate.
+
+    A provider failure on one case yields an error row and measurement
+    continues. When existing_keys is given (the source keys present in the
+    index), a miss is flagged MISSING SOURCE only when its expected source
+    no longer exists there.
+    """
     rows: list[dict] = []
     for case in cases:
-        results = search_fn(case.question, top_k=top_k)
+        base = {
+            "id": case.id,
+            "question": case.question,
+            "language": case.language,
+            "kind": case.kind,
+            "expected": ", ".join(sorted(case_expected_keys(case))),
+        }
+        try:
+            results = search_fn(case.question, top_k=top_k)
+        except Exception as exc:  # one bad case must not discard the whole run
+            rows.append(
+                {**base, "hit": False, "rank": None,
+                 "expected_keys": sorted(case_expected_keys(case)),
+                 "error": f"{type(exc).__name__}: {exc}"}
+            )
+            continue
         ranked = [_payload_of(r) for r in results]
         row = rank_case(case, ranked)
-        rows.append(
-            {
-                "id": case.id,
-                "question": case.question,
-                "language": case.language,
-                "kind": case.kind,
-                "expected": ", ".join(sorted(row["expected_keys"])),
-                **row,
-            }
-        )
+        rows.append({**base, **row})
+    if existing_keys is not None:
+        rows = classify_missing(rows, existing_keys)
     return rows, aggregate(rows)
 
 
@@ -60,8 +78,14 @@ def format_report(rows: list[dict], summary: dict, generated_at: str) -> str:
     ]
     if summary.get("missing_sources"):
         lines.append(
-            f"- MISSING SOURCE (expected source not found in the ranked results): "
-            f"{', '.join(summary['missing_sources'])}"
+            f"- MISSING SOURCE (expected source not found in the index; fix the "
+            f"golden case or re-ingest): {', '.join(summary['missing_sources'])}"
+        )
+    errored = [r for r in rows if r.get("error")]
+    if errored:
+        lines.append(
+            f"- ERRORS ({len(errored)} case(s) failed against the live providers): "
+            + "; ".join(f"{r['id']}: {r['error']}" for r in errored)
         )
     lines += [
         "",
@@ -77,6 +101,35 @@ def format_report(rows: list[dict], summary: dict, generated_at: str) -> str:
             f"| {rank if rank is not None else '-'} | {'yes' if row['hit'] else 'no'} |"
         )
     return "\n".join(lines) + "\n"
+
+
+def _existing_source_keys(client, collection_name: str) -> set[str]:
+    """Source keys present in the index (read-only scroll), for MISSING SOURCE checks."""
+    from qdrant_client import models
+
+    keys: set[str] = set()
+    offset = None
+    while True:
+        records, offset = client.scroll(
+            collection_name=collection_name,
+            scroll_filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="content_type",
+                        match=models.MatchAny(any=["markdown", "image", "table", "code"]),
+                    )
+                ]
+            ),
+            with_payload=["filename", "chunk_index", "content_type", "image_ref"],
+            limit=512,
+            offset=offset,
+        )
+        for record in records:
+            payload = getattr(record, "payload", None) or {}
+            keys.add(source_key(payload))
+        if offset is None:
+            break
+    return keys
 
 
 def _production_search_fn():
@@ -129,7 +182,14 @@ def main() -> None:
     if not cases:
         raise SystemExit(f"golden set is empty: {args.golden_set}")
 
-    rows, summary = run_measurement(cases, _production_search_fn(), top_k=args.top_k)
+    from app.core.qdrant import COLLECTION_NAME, get_qdrant_client
+
+    client = get_qdrant_client(get_settings())
+    existing_keys = _existing_source_keys(client, COLLECTION_NAME)
+
+    rows, summary = run_measurement(
+        cases, _production_search_fn(), top_k=args.top_k, existing_keys=existing_keys
+    )
     report = format_report(rows, summary, generated_at=date.today().isoformat())
 
     print(report)
