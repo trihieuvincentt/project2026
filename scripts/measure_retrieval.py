@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from datetime import date
 from pathlib import Path
+from time import sleep
 
 from app.evaluation.retrieval_eval import (
     GoldenCase,
@@ -27,17 +28,24 @@ def _payload_of(result) -> dict:
 
 
 def run_measurement(
-    cases, search_fn, top_k: int = 10, existing_keys: set[str] | None = None
+    cases,
+    search_fn,
+    top_k: int = 10,
+    existing_keys: set[str] | None = None,
+    delay_seconds: float = 0.0,
 ) -> tuple[list[dict], dict]:
     """Run search_fn over every case; return per-case rows and the aggregate.
 
     A provider failure on one case yields an error row and measurement
     continues. When existing_keys is given (the source keys present in the
     index), a miss is flagged MISSING SOURCE only when its expected source
-    no longer exists there.
+    no longer exists there. delay_seconds paces consecutive cases so
+    rate-limited providers (Jina rerank 429s) recover between calls.
     """
     rows: list[dict] = []
-    for case in cases:
+    for index, case in enumerate(cases):
+        if index and delay_seconds > 0:
+            sleep(delay_seconds)
         base = {
             "id": case.id,
             "question": case.question,
@@ -158,6 +166,12 @@ def main() -> None:
     )
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.0,
+        help="seconds to wait between cases (pace rate-limited providers, e.g. Jina 429s)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=Path(
@@ -184,7 +198,11 @@ def main() -> None:
     existing_keys = _existing_source_keys(client, COLLECTION_NAME)
 
     rows, summary = run_measurement(
-        cases, _production_search_fn(), top_k=args.top_k, existing_keys=existing_keys
+        cases,
+        _production_search_fn(),
+        top_k=args.top_k,
+        existing_keys=existing_keys,
+        delay_seconds=args.delay,
     )
     report = format_report(rows, summary, generated_at=date.today().isoformat())
 

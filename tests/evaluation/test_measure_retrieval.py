@@ -88,6 +88,34 @@ def test_run_measurement_survives_a_failing_case() -> None:
     assert summary["recall@3"] == 0.5
 
 
+def test_run_measurement_paces_requests_with_delay(monkeypatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("scripts.measure_retrieval.sleep", sleeps.append)
+
+    def ok_search(query, top_k=10, **kwargs):
+        return [{"filename": "a.pdf", "chunk_index": 0, "content_type": "markdown"}]
+
+    run_measurement(
+        [_case("g1", 0), _case("g2", 0), _case("g3", 0)],
+        ok_search,
+        delay_seconds=5.0,
+    )
+
+    assert sleeps == [5.0, 5.0]  # between cases only, not after the last
+
+
+def test_run_measurement_skips_delay_when_unset(monkeypatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("scripts.measure_retrieval.sleep", sleeps.append)
+
+    def ok_search(query, top_k=10, **kwargs):
+        return [{"filename": "a.pdf", "chunk_index": 0, "content_type": "markdown"}]
+
+    run_measurement([_case("g1", 0), _case("g2", 0)], ok_search)
+
+    assert sleeps == []
+
+
 def test_format_report_lists_errored_cases() -> None:
     rows = [
         {"id": "g1", "hit": True, "rank": 1, "question": "q1", "expected": "a.pdf#chunk:0"},
