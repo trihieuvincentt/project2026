@@ -1,8 +1,21 @@
 """Tests for the retrieval measurement script."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from app.evaluation.retrieval_eval import GoldenCase
 from scripts.measure_retrieval import format_report, run_measurement
+
+
+def _write_golden_set(path: Path) -> Path:
+    case = {
+        "id": "g1", "question": "q1", "language": "en", "kind": "text",
+        "expected": [{"filename": "a.pdf", "chunk_index": 0}],
+        "acceptable": [], "notes": "",
+    }
+    path.write_text(json.dumps(case, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
 
 
 def _case(cid: str, expected_chunk: int) -> GoldenCase:
@@ -98,3 +111,32 @@ def test_format_report_contains_table_and_metrics() -> None:
     assert "g1" in report
     assert "recall@3" in report
     assert "2026-11-11" in report
+
+
+def test_main_wires_providers_and_writes_report(tmp_path, monkeypatch) -> None:
+    """main() must resolve its own wiring names and produce the report file."""
+    from scripts.measure_retrieval import main
+
+    golden = _write_golden_set(tmp_path / "golden_set.jsonl")
+    out = tmp_path / "report.md"
+    monkeypatch.setattr(
+        "sys.argv",
+        ["measure_retrieval.py", "--golden-set", str(golden), "--out", str(out)],
+    )
+
+    class FakeClient:
+        def scroll(self, **kwargs):
+            return [], None
+
+    monkeypatch.setattr("app.core.config.get_settings", lambda: object())
+    monkeypatch.setattr("app.core.qdrant.get_qdrant_client", lambda settings: FakeClient())
+    monkeypatch.setattr(
+        "scripts.measure_retrieval._production_search_fn",
+        lambda: (lambda query, top_k: [
+            {"filename": "a.pdf", "chunk_index": 0, "content_type": "markdown"}
+        ]),
+    )
+
+    main()
+
+    assert "# Retrieval baseline" in out.read_text(encoding="utf-8")

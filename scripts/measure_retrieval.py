@@ -182,6 +182,7 @@ def main() -> None:
     if not cases:
         raise SystemExit(f"golden set is empty: {args.golden_set}")
 
+    from app.core.config import get_settings
     from app.core.qdrant import COLLECTION_NAME, get_qdrant_client
 
     client = get_qdrant_client(get_settings())
