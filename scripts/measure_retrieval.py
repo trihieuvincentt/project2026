@@ -104,22 +104,17 @@ def format_report(rows: list[dict], summary: dict, generated_at: str) -> str:
 
 
 def _existing_source_keys(client, collection_name: str) -> set[str]:
-    """Source keys present in the index (read-only scroll), for MISSING SOURCE checks."""
-    from qdrant_client import models
+    """Source keys present in the index (read-only scroll), for MISSING SOURCE checks.
 
+    Scrolls every point unfiltered — the collection has no payload index on
+    content_type, and a filtered scroll would be rejected (and creating an
+    index would mutate the collection, which this script must not do).
+    """
     keys: set[str] = set()
     offset = None
     while True:
         records, offset = client.scroll(
             collection_name=collection_name,
-            scroll_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="content_type",
-                        match=models.MatchAny(any=["markdown", "image", "table", "code"]),
-                    )
-                ]
-            ),
             with_payload=["filename", "chunk_index", "content_type", "image_ref"],
             limit=512,
             offset=offset,

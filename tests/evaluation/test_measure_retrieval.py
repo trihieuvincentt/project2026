@@ -126,6 +126,10 @@ def test_main_wires_providers_and_writes_report(tmp_path, monkeypatch) -> None:
 
     class FakeClient:
         def scroll(self, **kwargs):
+            assert "scroll_filter" not in kwargs, (
+                "scroll must not filter: the collection has no payload index "
+                "for content_type, and the measurement stays read-only"
+            )
             return [], None
 
     monkeypatch.setattr("app.core.config.get_settings", lambda: object())
