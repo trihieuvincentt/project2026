@@ -100,3 +100,10 @@ python -m pytest -q
 See `docs/superpowers/evaluations/2026-11-08-ingest-spike.md` for the
 current parse-quality evaluation status (synthetic fixtures only; rerun
 `PYTHONPATH=. python scripts/evaluate_parsing.py <files>` on real samples).
+
+## Diagnostics
+
+`scripts/check_doc_images.py` (what is indexed for a document) and
+`scripts/diag_fig11.py` (replays the founding "Hình 1-1" incident) are
+explained in `docs/debug-scripts.md`. Retrieval quality is measured
+against the golden set — see `docs/superpowers/evaluations/2026-11-17-retrieval-baseline.md`.
