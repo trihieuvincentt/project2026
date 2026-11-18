@@ -173,6 +173,30 @@ def test_no_citation_flag_when_answer_cites_nothing() -> None:
     assert "NO-CITATION" in rows[0]["flags"]
 
 
+def test_run_measurement_paces_requests_with_delay(monkeypatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("scripts.measure_answers.sleep", sleeps.append)
+
+    run_measurement(
+        [_case("c1"), _case("c2"), _case("c3")], _fake_search([_TEXT_PAYLOAD]),
+        _fake_answer("A [Nguồn 1]."), lambda *a: _VERDICT_OK, delay_seconds=5.0,
+    )
+
+    assert sleeps == [5.0, 5.0]  # between cases only, not after the last
+
+
+def test_run_measurement_skips_delay_when_unset(monkeypatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("scripts.measure_answers.sleep", sleeps.append)
+
+    run_measurement(
+        [_case("c1"), _case("c2")], _fake_search([_TEXT_PAYLOAD]),
+        _fake_answer("A [Nguồn 1]."), lambda *a: _VERDICT_OK,
+    )
+
+    assert sleeps == []
+
+
 def test_format_report_renders_aggregate_and_per_case_table() -> None:
     from app.evaluation.answer_eval import aggregate
 
