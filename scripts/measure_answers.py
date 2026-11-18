@@ -12,6 +12,15 @@ from app.evaluation.answer_eval import aggregate, parse_citations, parse_verdict
 from app.evaluation.retrieval_eval import GoldenCase, load_golden_set
 from app.search.answer import AnswerResult, MAX_CONTEXT_IMAGES, MAX_CONTEXT_SNIPPETS
 
+# The exact production search wiring, imported so the retrieval and answer
+# baselines cannot drift apart. Package context (pytest, python -m) resolves
+# the repo-root path; a direct `python scripts/measure_answers.py` run has the
+# scripts dir as sys.path[0] instead, so fall back to the sibling module name.
+try:
+    from scripts.measure_retrieval import _production_search_fn
+except ModuleNotFoundError:  # direct script run: repo root is not on sys.path
+    from measure_retrieval import _production_search_fn
+
 ANSWER_FAILURE_MARK = "Xin lỗi, hệ thống đang gặp sự cố"
 ANSWER_EXCERPT_CHARS = 120
 QUESTION_EXCERPT_CHARS = 60
@@ -253,10 +262,9 @@ def main() -> None:
     if not cases:
         raise SystemExit(f"golden set is empty: {args.golden_set}")
 
-    # The exact production search wiring, imported so the retrieval and answer
-    # baselines cannot drift apart.
+    # _production_search_fn (the exact production wiring) is imported at module
+    # level with a direct-run fallback — see the comment there.
     from app.search.answer import generate_answer
-    from scripts.measure_retrieval import _production_search_fn
 
     rows, summary = run_measurement(
         cases,

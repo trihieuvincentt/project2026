@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 from app.evaluation.retrieval_eval import GoldenCase
 from app.search.answer import AnswerResult
@@ -195,6 +198,32 @@ def test_run_measurement_skips_delay_when_unset(monkeypatch) -> None:
     )
 
     assert sleeps == []
+
+
+def test_direct_script_execution_resolves_the_search_wiring(tmp_path) -> None:
+    """`python scripts/measure_answers.py` (the README/spec form) runs with the
+    scripts dir as sys.path[0] and the repo root absent — the cross-script
+    wiring import must resolve there too, not only under `python -m`/pytest."""
+    repo = Path(__file__).resolve().parents[2]
+    scripts_dir = str(repo / "scripts")
+    code = "\n".join(
+        [
+            "import sys",
+            f"sys.path.insert(0, r'{scripts_dir}')",
+            "import measure_answers",
+            "measure_answers._production_search_fn  # resolved at import time",
+            "print('ok')",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
 
 
 def test_format_report_renders_aggregate_and_per_case_table() -> None:
