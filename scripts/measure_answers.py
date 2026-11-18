@@ -3,10 +3,13 @@ Gemini judge. (Wiring lives in main(); this module's logic is unit-tested withou
 network.)"""
 from __future__ import annotations
 
+import argparse
+from datetime import date
+from pathlib import Path
 from time import sleep
 
 from app.evaluation.answer_eval import aggregate, parse_citations, parse_verdict
-from app.evaluation.retrieval_eval import GoldenCase
+from app.evaluation.retrieval_eval import GoldenCase, load_golden_set
 from app.search.answer import AnswerResult, MAX_CONTEXT_IMAGES, MAX_CONTEXT_SNIPPETS
 
 ANSWER_FAILURE_MARK = "Xin lỗi, hệ thống đang gặp sự cố"
@@ -176,3 +179,100 @@ def format_report(rows: list[dict], summary: dict, generated_at: str) -> str:
             f"| {_excerpt(row.get('problem', ''), PROBLEM_EXCERPT_CHARS)} |"
         )
     return "\n".join(lines) + "\n"
+
+
+def _production_judge_fn(images_dir: Path | None = None):
+    """Wire the real Gemini judge: the answer model's exact context, JSON mode,
+    temperature 0, bounded retry — mirroring app/search/answer.py's call style."""
+    from google import genai
+    from google.genai import types
+
+    from app.core.config import get_settings
+    from app.core.retry import TransientError, with_retries
+    from app.evaluation.answer_eval import JUDGE_MODEL, build_judge_prompt
+    from app.search.answer import DEFAULT_IMAGES_DIR, _image_parts
+
+    client = genai.Client(api_key=get_settings().gemini_api_key)
+
+    def judge_fn(
+        question: str, answer: str, source_texts: list[str], image_results: list
+    ) -> str:
+        parts = [
+            types.Part.from_text(text=build_judge_prompt(question, answer, source_texts))
+        ]
+        parts.extend(_image_parts(image_results, images_dir or DEFAULT_IMAGES_DIR))
+
+        def call() -> str:
+            try:
+                response = client.models.generate_content(
+                    model=JUDGE_MODEL,
+                    contents=[types.Content(role="user", parts=parts)],
+                    config=types.GenerateContentConfig(
+                        temperature=0,
+                        response_mime_type="application/json",
+                    ),
+                )
+            except TimeoutError as exc:
+                raise TransientError(f"judge timeout: {exc}") from exc
+            except ConnectionError as exc:
+                raise TransientError(f"judge connection error: {exc}") from exc
+            text = (response.text or "").strip()
+            if not text:
+                raise ValueError("empty judge reply")
+            return text
+
+        return with_retries(call, attempts=2, base_delay=0.5)
+
+    return judge_fn
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Measure answer quality (LLM-judged) against the golden set."
+    )
+    parser.add_argument(
+        "--golden-set", type=Path, default=Path("data/golden_set.jsonl")
+    )
+    parser.add_argument("--top-k", type=int, default=10)
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.0,
+        help="seconds to wait between cases (pace rate-limited providers, e.g. Jina 429s)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=Path(
+            f"docs/superpowers/evaluations/{date.today().isoformat()}-answer-baseline.md"
+        ),
+    )
+    args = parser.parse_args()
+
+    cases = load_golden_set(args.golden_set)
+    if not cases:
+        raise SystemExit(f"golden set is empty: {args.golden_set}")
+
+    # The exact production search wiring, imported so the retrieval and answer
+    # baselines cannot drift apart.
+    from app.search.answer import generate_answer
+    from scripts.measure_retrieval import _production_search_fn
+
+    rows, summary = run_measurement(
+        cases,
+        _production_search_fn(),
+        generate_answer,
+        _production_judge_fn(),
+        top_k=args.top_k,
+        delay_seconds=args.delay,
+    )
+    report = format_report(rows, summary, generated_at=date.today().isoformat())
+
+    print(report)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(report, encoding="utf-8")
+    print(f"report written to {args.out}")
+
+
+if __name__ == "__main__":
+    main()

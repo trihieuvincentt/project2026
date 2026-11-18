@@ -107,3 +107,6 @@ current parse-quality evaluation status (synthetic fixtures only; rerun
 `scripts/diag_fig11.py` (replays the founding "Hình 1-1" incident) are
 explained in `docs/debug-scripts.md`. Retrieval quality is measured
 against the golden set — see `docs/superpowers/evaluations/2026-11-17-retrieval-baseline.md`.
+Answer quality (faithfulness, citations, relevance) is measured by a
+source-grounded LLM judge over the same golden set — run
+`python scripts/measure_answers.py --delay 5`.
