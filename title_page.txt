@@ -1,0 +1,10 @@
+paragraphs
+10: 'Tên đề tài:\t'
+13: '\tGiảng viên hướng dẫn\t: '
+14: '\tThời gian thực hiện\t: Từ 21/09/2026 đến 25/12/2026'
+15: '\tNhóm sinh viên thực hiện\t: Nguyễn Văn A ( Ví dụ)\tMSSV: '
+16: '\t\t: Phạm Văn B (Ví dụ)\tMSSV: '
+17: '\tSố nhóm\t: (Xem file Excel để biết số nhóm)'
+28: 'THÁNG  12 / NĂM 2026'
+tables 1
+TABLE 0: [['\nBỘ GIÁO DỤC VÀ ĐÀO TẠO\nTRƯỜNG ĐẠI HỌC HOA SEN\nKHOA CÔNG NGHỆ\n']]

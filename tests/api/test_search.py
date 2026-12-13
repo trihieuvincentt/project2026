@@ -1,6 +1,8 @@
 """Tests for the /api/search HTTP endpoint."""
 from __future__ import annotations
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -119,3 +121,24 @@ def test_search_without_answer_fn_still_returns_results(clean_env, monkeypatch) 
     body = resp.json()
     assert len(body["results"]) == 1
     assert body["answer"] is None
+
+
+def test_answer_generation_failure_is_logged_and_returns_results(clean_env, monkeypatch, caplog) -> None:
+    monkeypatch.setenv("QDRANT_URL", "https://example.qdrant.io:6333")
+    monkeypatch.setenv("QDRANT_API_KEY", "k")
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.setenv("JINA_API_KEY", "j")
+
+    def failing_answer(query, results):
+        raise RuntimeError("Gemini quota exhausted")
+
+    app = create_app(search_fn=FakeHybridSearch(), answer_fn=failing_answer)
+    client = TestClient(app)
+    with caplog.at_level(logging.ERROR, logger="app.api.search"):
+        resp = client.post("/api/search", json={"query": "x"})
+
+    assert resp.status_code == 200
+    assert resp.json()["answer"].startswith("Xin lỗi, hệ thống")
+    assert len(resp.json()["results"]) == 1
+    assert "Answer generation failed" in caplog.text
+    assert "Gemini quota exhausted" in caplog.text

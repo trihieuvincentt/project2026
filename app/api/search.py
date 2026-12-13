@@ -1,11 +1,14 @@
 """POST /api/search endpoint."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.search.hybrid import SearchResult, search as hybrid_search
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
 # Injected by create_app(); tests replace them.
@@ -59,6 +62,7 @@ def post_search(body: SearchRequest) -> SearchResponse:
             answer_model = generated.model
         except Exception as exc:  # noqa: BLE001
             # Generation is best-effort: search results must still be returned.
+            logger.exception("Answer generation failed")
             answer = "Xin lỗi, hệ thống đang gặp sự cố khi tạo câu trả lời. Vui lòng thử lại sau."
             answer_sources = []
             answer_model = None

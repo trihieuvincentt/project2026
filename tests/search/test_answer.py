@@ -1,6 +1,10 @@
 """Tests for answer generation with Gemini using retrieved context."""
 from __future__ import annotations
 
+import logging
+
+from google.genai.errors import APIError
+
 from app.search.answer import AnswerResult, generate_answer
 
 
@@ -111,7 +115,7 @@ def test_generate_answer_uses_full_chunk_text_not_truncated_snippet() -> None:
     assert "Table 5-1" in prompt_text
 
 
-def test_generate_answer_handles_provider_failure_gracefully() -> None:
+def test_generate_answer_logs_provider_failure_and_returns_fallback(caplog) -> None:
     fake = FakeGemini(fail=True)
 
     results = [
@@ -122,10 +126,46 @@ def test_generate_answer_handles_provider_failure_gracefully() -> None:
         ),
     ]
 
-    answer = generate_answer("câu hỏi", results, client=fake)
+    with caplog.at_level(logging.ERROR, logger="app.search.answer"):
+        answer = generate_answer("câu hỏi", results, client=fake)
 
     assert "sự cố" in answer.answer or "lỗi" in answer.answer.lower()
     assert answer.sources == []
+    assert "Gemini answer generation failed" in caplog.text
+    assert "gemini answer generation timed out" in caplog.text
+    assert len(fake.calls) == 2
+
+
+def test_generate_answer_retries_gemini_503_then_succeeds() -> None:
+    class _FakeAPIError(APIError):
+        def __init__(self, code: int) -> None:
+            Exception.__init__(self, f"{code} UNAVAILABLE")
+            self.code = code
+
+    fake = FakeGemini(reply="Recovered answer")
+    original_call = fake.models.generate_content
+    attempts = 0
+
+    def fail_once_then_succeed(**kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _FakeAPIError(503)
+        return original_call(**kwargs)
+
+    fake.models.generate_content = fail_once_then_succeed
+    results = [
+        _SearchResult(
+            payload={"filename": "doc.pdf", "text": "some content"},
+            rrf_score=0.5,
+            snippet="some content",
+        ),
+    ]
+
+    answer = generate_answer("câu hỏi", results, client=fake)
+
+    assert answer.answer == "Recovered answer"
+    assert attempts == 2
 
 
 def _image_result(image_ref: str, caption: str) -> _SearchResult:

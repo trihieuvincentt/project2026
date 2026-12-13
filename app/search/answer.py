@@ -10,13 +10,17 @@ the search response.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from google import genai
+from google.genai.errors import APIError
 from google.genai import types
 
 from app.core.config import get_settings
 from app.core.retry import TransientError, with_retries
+
+logger = logging.getLogger(__name__)
 
 # gemini-2.0-flash was retired by Google (404 "no longer available");
 # the API now points to the 3.8 generation for generateContent.
@@ -136,6 +140,12 @@ def generate_answer(
             raise TransientError(f"answer generation timeout: {exc}") from exc
         except ConnectionError as exc:
             raise TransientError(f"answer generation connection error: {exc}") from exc
+        except APIError as exc:
+            if exc.code == 429 or 500 <= exc.code < 600:
+                raise TransientError(
+                    f"Gemini API returned transient status {exc.code}"
+                ) from exc
+            raise
 
         text = (response.text or "").strip()
         if not text:
@@ -145,6 +155,7 @@ def generate_answer(
     try:
         answer = with_retries(call, attempts=2, base_delay=0.5)
     except Exception:  # noqa: BLE001
+        logger.exception("Gemini answer generation failed")
         answer = "Xin lỗi, hệ thống đang gặp sự cố khi tạo câu trả lời. Vui lòng thử lại sau."
         sources = []  # failed generation must not present stale citations
 
