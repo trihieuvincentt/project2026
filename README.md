@@ -1,4 +1,4 @@
-# Hybrid Search RAG
+# project2026: Hybrid Search RAG
 
 Local-only multilingual (English/Vietnamese) hybrid retrieval service:
 ingest PDF/DOCX/TXT into Qdrant Cloud with dense Gemini embeddings plus
