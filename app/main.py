@@ -21,6 +21,7 @@ from app.core.qdrant import COLLECTION_NAME, ensure_collection, get_collection_s
 _WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 _IMAGES_DIR = Path(__file__).resolve().parent.parent / "data" / "images"
 _UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
+_VENDOR_DIR = Path(__file__).resolve().parent.parent / "web" / "vendor"
 
 
 def _real_search_fn(qdrant):
@@ -141,6 +142,7 @@ def create_app(
 
     # Static UI + extracted images
     app.mount("/static", StaticFiles(directory=str(_WEB_DIR)), name="static")
+    app.mount("/vendor", StaticFiles(directory=str(_VENDOR_DIR)), name="vendor")
     effective_images.mkdir(parents=True, exist_ok=True)
     app.mount("/images", StaticFiles(directory=str(effective_images)), name="images")
 

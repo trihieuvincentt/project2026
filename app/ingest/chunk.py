@@ -42,6 +42,12 @@ class Chunk:
     content_type: str
     language: str  # "en" | "vi" | "unknown"
     image_refs: list[str] = field(default_factory=list)
+    topic: str | None = None
+    subtopic: str | None = None
+    formula_latex: str | None = None
+    formula_description: str | None = None
+    conditions: list[str] = field(default_factory=list)
+    symbols: dict[str, str] = field(default_factory=dict)
 
 
 def chunk_document(
@@ -62,6 +68,7 @@ def chunk_document(
     doc_id = document_id(filename)
     chunks: list[Chunk] = []
     image_refs = [img.name for img in parsed.images]
+    formulas = parsed.formulas or []
 
     flat_index = 0
 
@@ -70,6 +77,32 @@ def chunk_document(
         text = text.strip()
         if not text:
             return
+        normalized_section = (section or "").lower().replace("(", " ").replace(")", " ").replace("  ", " ").strip()
+        formula = next(
+            (
+                f
+                for f in formulas
+                if f.subtopic.lower() in text.lower()
+                or f.subtopic.lower() in normalized_section
+                or (page is not None and f.page == page)
+            ),
+            None,
+        )
+        if formula is not None:
+            text = text.replace("<!-- formula-not-decoded -->", f"$${formula.formula_latex}$$")
+            symbol_text = "; ".join(f"{name}: {meaning}" for name, meaning in formula.symbols.items())
+            condition_text = "; ".join(formula.conditions)
+            text = (
+                f"{text}\n\n"
+                f"Chủ đề: {formula.topic}\n"
+                f"Khái niệm: {formula.subtopic}\n"
+                f"Loại nội dung: {formula.content_type}\n"
+                f"Công thức LaTeX: ${formula.formula_latex}$\n"
+                f"Mô tả công thức: {formula.formula_description}\n"
+                f"Điều kiện: {condition_text}\n"
+                f"Ký hiệu: {symbol_text}\n"
+                f"Trang nguồn: {formula.page}"
+            )
         chunks.append(
             Chunk(
                 id=chunk_id(doc_id, flat_index),
@@ -81,6 +114,12 @@ def chunk_document(
                 content_type=content_type,
                 language=detect_language(text),
                 image_refs=list(image_refs) if flat_index == 0 else [],
+                topic=formula.topic if formula else None,
+                subtopic=formula.subtopic if formula else None,
+                formula_latex=formula.formula_latex if formula else None,
+                formula_description=formula.formula_description if formula else None,
+                conditions=formula.conditions if formula else [],
+                symbols=formula.symbols if formula else {},
             )
         )
         flat_index += 1

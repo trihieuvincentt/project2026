@@ -115,7 +115,10 @@ def generate_answer(
         "Bạn là trợ lý trả lời câu hỏi dựa trên tài liệu được cung cấp. "
         "Chỉ sử dụng thông tin từ tài liệu tham khảo. Trích dẫn nguồn theo "
         "dạng [Nguồn X]. Nếu tài liệu không đủ thông tin, hãy nói rõ. "
-        "Không bịa đặt. Trả lời bằng ngôn ngữ của câu hỏi."
+        "Không bịa đặt. Với công thức toán, trả lời bằng LaTeX hợp lệ "
+        "bên trong $...$ cho công thức nội dòng hoặc $$...$$ cho công thức riêng dòng. "
+        "Không in ra placeholder như <!-- formula-not-decoded -->. "
+        "Trả lời bằng ngôn ngữ của câu hỏi."
     )
 
     def call() -> str:
@@ -125,7 +128,7 @@ def generate_answer(
         ][:MAX_CONTEXT_IMAGES]
         parts = [
             types.Part.from_text(
-                text=f"Câu hỏi: {query}\n\nTài liệu tham khảo:\n{context}\n\n{system_instruction}"
+                text=f"Câu hỏi: {query}\n\nTài liệu tham khảo:\n{context}"
             )
         ]
         if image_results:
@@ -134,7 +137,10 @@ def generate_answer(
             response = client.models.generate_content(
                 model=ANSWER_MODEL,
                 contents=[types.Content(role="user", parts=parts)],
-                config=types.GenerateContentConfig(temperature=0.3),
+                config=types.GenerateContentConfig(
+                    temperature=0.3,
+                    system_instruction=system_instruction,
+                ),
             )
         except TimeoutError as exc:
             raise TransientError(f"answer generation timeout: {exc}") from exc

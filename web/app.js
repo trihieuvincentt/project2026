@@ -186,11 +186,67 @@
     $("#empty-history").hidden = filtered.length !== 0;
   }
 
-  function renderMarkdown(element, text) {
+  function renderMarkdown(element, text, retries = 20) {
     if (window.marked?.parse && window.DOMPurify?.sanitize) {
       element.innerHTML = window.DOMPurify.sanitize(window.marked.parse(text));
     } else {
       element.textContent = text;
+    }
+    if (window.renderMathInElement && window.katex) {
+      window.renderMathInElement(element, {
+        delimiters: [
+          {left: "$$", right: "$$", display: true},
+          {left: "$", right: "$", display: false},
+          {left: "\\(", right: "\\)", display: false},
+          {left: "\\[", right: "\\]", display: true},
+        ],
+        throwOnError: false,
+      });
+    }
+    if (window.katex) {
+      renderLatexTextNodes(element);
+    } else {
+      if (retries > 0) {
+        window.setTimeout(() => renderMarkdown(element, text, retries - 1), 50);
+      }
+    }
+  }
+
+  function renderLatexTextNodes(element) {
+    if (!window.katex) return;
+    const pattern = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)/g;
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+
+    for (const node of nodes) {
+      if (!node.nodeValue || node.parentElement?.closest(".katex")) continue;
+      pattern.lastIndex = 0;
+      let match;
+      let cursor = 0;
+      const fragment = document.createDocumentFragment();
+      let changed = false;
+      while ((match = pattern.exec(node.nodeValue)) !== null) {
+        changed = true;
+        if (match.index > cursor) {
+          fragment.append(document.createTextNode(node.nodeValue.slice(cursor, match.index)));
+        }
+        const displayMode = Boolean(match[1] || match[3]);
+        const latex = match[1] ?? match[2] ?? match[3] ?? match[4] ?? "";
+        const wrapper = document.createElement("span");
+        wrapper.innerHTML = window.katex.renderToString(latex, {
+          throwOnError: false,
+          displayMode,
+        });
+        fragment.append(wrapper);
+        cursor = pattern.lastIndex;
+      }
+      if (changed) {
+        if (cursor < node.nodeValue.length) {
+          fragment.append(document.createTextNode(node.nodeValue.slice(cursor)));
+        }
+        node.replaceWith(fragment);
+      }
     }
   }
 

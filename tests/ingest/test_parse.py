@@ -47,6 +47,20 @@ def test_docx_yields_text_and_section_metadata(docx_file: Path) -> None:
     assert any("Details" in s for s in sections)
 
 
+def test_formula_catalog_for_source_pdf() -> None:
+    source = Path(r"D:\Users\ASUS\Downloads\Sotaytoanhoc.pdf")
+    if not source.exists():
+        pytest.skip("Source PDF is not available")
+
+    parsed = parse_document(source)
+    formulas = parsed.formulas or []
+    latex = {record.subtopic: record.formula_latex for record in formulas}
+
+    assert r"A_n^k = \frac{n!}{(n-k)!}" in latex.values()
+    assert r"C_n^k = \frac{n!}{k!(n-k)!}" in latex.values()
+    assert all(record.page >= 1 for record in formulas)
+
+
 def test_corrupt_pdf_raises_typed_error(corrupt_pdf: Path) -> None:
     with pytest.raises(DocumentParseError):
         parse_document(corrupt_pdf)

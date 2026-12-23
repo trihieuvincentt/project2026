@@ -120,3 +120,40 @@ def test_chunk_fields_populated() -> None:
     assert c.page is None
     assert c.section is None
     assert c.image_refs == []
+
+
+def test_formula_metadata_is_attached_to_complete_chunk() -> None:
+    from app.ingest.parse import FormulaRecord
+
+    formula = FormulaRecord(
+        topic="Chỉnh hợp",
+        subtopic="Chỉnh hợp không lặp",
+        content_type="definition_and_formula",
+        formula_latex=r"A_n^k = \frac{n!}{(n-k)!}",
+        formula_description="Công thức tính chỉnh hợp không lặp",
+        conditions=["k <= n"],
+        symbols={"A_n^k": "Số chỉnh hợp", "n": "Số phần tử", "k": "Số phần tử được chọn"},
+        original_text="Số chỉnh hợp chập k",
+        page=3,
+    )
+    doc = ParsedDocument(
+        filename="math.pdf",
+        sections=[
+            ParsedSection(
+                text="Chỉnh hợp không lặp: số chỉnh hợp chập k của n phần tử.",
+                page=3,
+                section="Chỉnh hợp",
+                content_type="markdown",
+            )
+        ],
+        images=[],
+        formulas=[formula],
+    )
+
+    chunk = chunk_document(doc, "math.pdf")[0]
+
+    assert chunk.topic == "Chỉnh hợp"
+    assert chunk.subtopic == "Chỉnh hợp không lặp"
+    assert chunk.formula_latex == r"A_n^k = \frac{n!}{(n-k)!}"
+    assert chunk.conditions == ["k <= n"]
+    assert "Trang nguồn: 3" in chunk.text

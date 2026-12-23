@@ -31,6 +31,12 @@ def _make_point_struct(chunk: Chunk, dense: list[float], sparse) -> models.Point
             "language": chunk.language,
             "text": chunk.text,
             "image_refs": chunk.image_refs,
+            "topic": chunk.topic,
+            "subtopic": chunk.subtopic,
+            "formula_latex": chunk.formula_latex,
+            "formula_description": chunk.formula_description,
+            "conditions": chunk.conditions,
+            "symbols": chunk.symbols,
         },
     )
 
@@ -65,6 +71,12 @@ def upsert_chunks(
                 "language": chunk.language,
                 "text": chunk.text,
                 "image_refs": chunk.image_refs,
+                "topic": chunk.topic,
+                "subtopic": chunk.subtopic,
+                "formula_latex": chunk.formula_latex,
+                "formula_description": chunk.formula_description,
+                "conditions": chunk.conditions,
+                "symbols": chunk.symbols,
             },
         )
         points.append(point)

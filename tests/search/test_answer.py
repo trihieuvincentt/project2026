@@ -28,6 +28,7 @@ class _FakeModels:
                 "model": model,
                 "prompt": prompt,
                 "parts": [part for content in contents for part in content.parts],
+                "config": config,
             }
         )
         if self._fail:
@@ -88,6 +89,23 @@ def test_generate_answer_empty_results() -> None:
     assert answer.answer == "Không tìm thấy tài liệu liên quan để trả lời câu hỏi."
     assert answer.sources == []
     assert fake.calls == []  # no Gemini call when no context
+
+
+def test_generate_answer_puts_math_policy_in_system_instruction() -> None:
+    fake = FakeGemini(reply="Công thức: $A_n^k = \\frac{n!}{(n-k)!}$")
+    results = [
+        _SearchResult(
+            payload={"filename": "Sotaytoanhoc.pdf", "text": "Chỉnh hợp chập k"},
+            rrf_score=0.9,
+            snippet="Chỉnh hợp chập k",
+        )
+    ]
+
+    generate_answer("Công thức chỉnh hợp là gì?", results, client=fake)
+
+    system_instruction = fake.calls[0]["config"].system_instruction
+    assert "LaTeX" in system_instruction
+    assert "Không in ra placeholder" in system_instruction
 
 
 def test_generate_answer_uses_full_chunk_text_not_truncated_snippet() -> None:
